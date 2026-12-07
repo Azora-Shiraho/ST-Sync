@@ -125,7 +125,8 @@ private:
     void buildProgressStep();
     void buildResultStep();
     void updateNavigation();
-    void showSourceGuideIfNeeded(int branch, std::function<void()> onContinue);
+    void showSourceGuideIfNeeded(int branch);
+    void onStepEntered(int stepIndex, quint64 seq);
     bool isReplaceMode() const { return m_replaceMode; }
     void switchToStep(int targetIndex);
     void nextStep();
@@ -222,6 +223,7 @@ private:
     bool m_profileSaved = false;
     bool m_replaceMode = false;
     bool m_embeddedInSheet = false;
+    quint64 m_stepTransitionSeq = 0;
 };
 
 }  // namespace stsync::desktop

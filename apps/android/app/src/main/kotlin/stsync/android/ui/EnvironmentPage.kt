@@ -72,11 +72,94 @@ fun EnvironmentHomePage(
     var sourceSwitchRecoveryNeeded by remember { mutableStateOf(false) }
     var localNotice by remember { mutableStateOf("") }
     var pendingMigratedUpdateConfirm by remember { mutableStateOf(false) }
-    var showBackupScopeDialog by remember { mutableStateOf(false) }
     var backupCreating by remember { mutableStateOf(false) }
     var backupProgressText by remember { mutableStateOf("") }
     val guideHost = LocalSetupGuideHost.current
+    val overlayHost = LocalOverlayHost.current
     val coroutineScope = rememberCoroutineScope()
+
+    fun launchLocalBackup(layout: String) {
+        backupCreating = true
+        backupProgressText = if (layout == stsync.android.ArchivePackageManager.LAYOUT_FULL) {
+            "正在打包完整酒馆…"
+        } else {
+            "正在打包用户资料…"
+        }
+        localNotice = ""
+        coroutineScope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    stsync.android.ArchivePackageManager.createLocalBackup(
+                        context.applicationContext,
+                        layout,
+                    ) { p -> backupProgressText = p.label }
+                }
+            }
+            backupCreating = false
+            backupProgressText = ""
+            localNotice = result.fold(
+                onSuccess = { (file, _) ->
+                    "备份创建完成（${file.name}），可在「设置 › 数据与存储管理」中导出或删除。"
+                },
+                onFailure = { err ->
+                    "创建备份失败：${err.message ?: "请重试"}"
+                },
+            )
+        }
+    }
+
+    fun openBackupTaskSheet() {
+        val host = overlayHost ?: return
+        var selectedLayout by mutableStateOf(stsync.android.ArchivePackageManager.LAYOUT_FULL)
+        val controller = host.pushTask(
+            spec = TaskSheetSpec(
+                id = "task:create_backup",
+                variant = TaskSheetVariant.Wizard,
+                title = "创建酒馆备份",
+                cancelText = "取消",
+                nextText = "开始备份",
+                canGoBack = false,
+            ),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "选择要打包进本地备份（.stsync.zip）的内容：",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary,
+                )
+                ListGroup {
+                    ListRow(
+                        title = "完整备份（酒馆与附加目录）",
+                        subtitle = "包含 SillyTavern 本体、角色卡、聊天记录与附加目录",
+                        onClick = { selectedLayout = stsync.android.ArchivePackageManager.LAYOUT_FULL },
+                        trailing = if (selectedLayout == stsync.android.ArchivePackageManager.LAYOUT_FULL) ({
+                            SelectionCheckmark(palette.accent)
+                        }) else null,
+                    )
+                    RowDivider()
+                    ListRow(
+                        title = "仅用户资料（data）",
+                        subtitle = "仅包含角色卡、聊天记录与个人配置，体积更小",
+                        onClick = { selectedLayout = stsync.android.ArchivePackageManager.LAYOUT_DATA_ONLY },
+                        trailing = if (selectedLayout == stsync.android.ArchivePackageManager.LAYOUT_DATA_ONLY) ({
+                            SelectionCheckmark(palette.accent)
+                        }) else null,
+                    )
+                }
+            }
+        }
+        controller.onNext = {
+            controller.close(ModalSheetResult.Accepted)
+            launchLocalBackup(selectedLayout)
+        }
+        // Enter TaskModalSheet first, then show InfoSheet tutorial on top (InfoLayer > TaskLayer).
+        if (!SetupGuideStore.isDismissed(context.applicationContext, "backup") && guideHost != null) {
+            coroutineScope.launch {
+                delay(180)
+                guideHost.show("backup", replacing = false)
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!operations.recoveryChecked && !operations.busy && operations.recoveryError.isBlank()) {
@@ -212,13 +295,7 @@ fun EnvironmentHomePage(
                     subtitle = if (backupCreating) backupProgressText.ifEmpty { "正在创建备份…" } else null,
                     onClick = if (operations.busy || backupCreating) null else ({
                         localNotice = ""
-                        if (!SetupGuideStore.isDismissed(context.applicationContext, "backup") && guideHost != null) {
-                            guideHost.show("backup", replacing = false) {
-                                showBackupScopeDialog = true
-                            }
-                        } else {
-                            showBackupScopeDialog = true
-                        }
+                        openBackupTaskSheet()
                     }),
                     trailing = { TrailingChevron() },
                 )
@@ -306,88 +383,6 @@ fun EnvironmentHomePage(
             )
         }
         Spacer(Modifier.height(8.dp))
-    }
-
-    if (showBackupScopeDialog) {
-        AlertDialog(
-            onDismissRequest = { showBackupScopeDialog = false },
-            title = { Text("选择备份范围") },
-            text = {
-                Text(
-                    "备份包（.stsync.zip）将保存到本地备份库，完成后可在「设置 › 数据与存储管理」中导出、分享或删除。",
-                    color = palette.textSecondary,
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showBackupScopeDialog = false
-                        backupCreating = true
-                        backupProgressText = "正在打包完整备份…"
-                        localNotice = ""
-                        coroutineScope.launch {
-                            val result = runCatching {
-                                withContext(Dispatchers.IO) {
-                                    stsync.android.ArchivePackageManager.createLocalBackup(
-                                        context.applicationContext,
-                                        stsync.android.ArchivePackageManager.LAYOUT_FULL,
-                                    ) { p -> backupProgressText = p.label }
-                                }
-                            }
-                            backupCreating = false
-                            backupProgressText = ""
-                            localNotice = result.fold(
-                                onSuccess = { (file, _) ->
-                                    "备份创建完成（${file.name}），可在「设置 › 数据与存储管理」中导出或删除。"
-                                },
-                                onFailure = { err ->
-                                    "创建备份失败：${err.message ?: "请重试"}"
-                                },
-                            )
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.accent,
-                        contentColor = palette.onAccent,
-                    ),
-                ) { Text("完整备份") }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = {
-                        showBackupScopeDialog = false
-                        backupCreating = true
-                        backupProgressText = "正在打包用户资料…"
-                        localNotice = ""
-                        coroutineScope.launch {
-                            val result = runCatching {
-                                withContext(Dispatchers.IO) {
-                                    stsync.android.ArchivePackageManager.createLocalBackup(
-                                        context.applicationContext,
-                                        stsync.android.ArchivePackageManager.LAYOUT_DATA_ONLY,
-                                    ) { p -> backupProgressText = p.label }
-                                }
-                            }
-                            backupCreating = false
-                            backupProgressText = ""
-                            localNotice = result.fold(
-                                onSuccess = { (file, _) ->
-                                    "备份创建完成（${file.name}），可在「设置 › 数据与存储管理」中导出或删除。"
-                                },
-                                onFailure = { err ->
-                                    "创建备份失败：${err.message ?: "请重试"}"
-                                },
-                            )
-                        }
-                    }) {
-                        Text("仅用户资料", color = palette.accent)
-                    }
-                    TextButton(onClick = { showBackupScopeDialog = false }) {
-                        Text("取消", color = palette.textSecondary)
-                    }
-                }
-            },
-        )
     }
 
     if (pendingMigratedUpdateConfirm) {

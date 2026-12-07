@@ -32,6 +32,7 @@
 #include "app/theme.hpp"
 #include "engine/toolchain.hpp"
 #include "onboarding/setup_dialog.hpp"
+#include "widgets/modal_sheet.hpp"
 #include "pages/native_connection_dialog.hpp"
 #include "pages/legacy_receive_dialog.hpp"
 #include "engine/transaction.hpp"
@@ -1514,6 +1515,9 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         }
         event->ignore();
         return;
+    }
+    if (auto* overlay = OverlayHost::existingOf(this)) {
+        overlay->abortAll();
     }
     event->accept();
     m_shutdownInProgress = false;

@@ -46,6 +46,7 @@
 #include "stsync/core/sha256.hpp"
 #include "stsync/core/utf8.hpp"
 #include "widgets/flow_layout.hpp"
+#include "widgets/modal_sheet.hpp"
 #include "app/spring.hpp"
 #include "widgets/toast_host.hpp"
 
@@ -2710,236 +2711,7 @@ void InstallPage::refresh() {
 }
 
 void InstallPage::beginCreateBackup() {
-    const TavernInstance* active = m_profile.active_instance();
-    if (active == nullptr || m_profile.data_space_root.empty()) {
-        ToastHost::show(this, QStringLiteral("尚未配置酒馆"),
-                        QStringLiteral("请先完成酒馆配置后再创建备份。"), ToastTone::kWarning);
-        return;
-    }
-    if (AppSettings::instance().isGuideDismissed(QStringLiteral("backup"))) {
-        runCreateBackupFlow();
-        return;
-    }
-
-    QWidget* hostWindow = window();
-    if (hostWindow == nullptr) {
-        runCreateBackupFlow();
-        return;
-    }
-
-    // In-window centered Apple "What's New"-style modal sheet overlay.
-    class GuideSheetOverlay final : public QWidget {
-    public:
-        GuideSheetOverlay(QWidget* host, std::function<void()> onContinue)
-            : QWidget(host), m_host(host), m_onContinue(std::move(onContinue)) {
-            setAttribute(Qt::WA_DeleteOnClose);
-            setFocusPolicy(Qt::StrongFocus);
-            setGeometry(host->rect());
-            host->installEventFilter(this);
-
-            const Theme& theme = Theme::instance();
-            const ThemeTokens& t = theme.tokens();
-
-            class TintedIconBadge final : public QWidget {
-            public:
-                TintedIconBadge(Icon icon, int boxSize, int iconSize, int radius, QWidget* parent)
-                    : QWidget(parent), m_icon(icon), m_iconSize(iconSize), m_radius(radius) {
-                    setFixedSize(boxSize, boxSize);
-                }
-
-            protected:
-                void paintEvent(QPaintEvent*) override {
-                    const Theme& th = Theme::instance();
-                    QPainter p(this);
-                    p.setRenderHint(QPainter::Antialiasing, true);
-                    QColor bg = th.tokens().accent;
-                    bg.setAlphaF(th.isDark() ? 0.18f : 0.10f);
-                    p.setPen(Qt::NoPen);
-                    p.setBrush(bg);
-                    p.drawRoundedRect(QRectF(rect()), m_radius, m_radius);
-                    paintAnimatedIcon(p, m_icon, QRectF(rect()).center(), m_iconSize,
-                                      th.tokens().accent, 0.0, 0.0, true, 0.0);
-                }
-
-            private:
-                Icon m_icon;
-                int m_iconSize;
-                int m_radius;
-            };
-
-            auto* outer = new QVBoxLayout(this);
-            outer->setContentsMargins(theme.scaled(24.0), theme.scaled(24.0),
-                                      theme.scaled(24.0), theme.scaled(24.0));
-            outer->addStretch(1);
-
-            auto* hWrap = new QHBoxLayout();
-            hWrap->addStretch(1);
-
-            auto* card = new Card(this);
-            card->setElevated(true);
-            card->setFixedWidth(theme.scaled(520.0));
-            auto* body = card->body();
-            body->setContentsMargins(theme.scaled(32.0), theme.scaled(30.0),
-                                     theme.scaled(32.0), theme.scaled(24.0));
-            body->setSpacing(theme.scaled(18.0));
-
-            // Centered hero icon + title + subtitle
-            auto* heroCol = new QVBoxLayout();
-            heroCol->setContentsMargins(0, 0, 0, theme.scaled(4.0));
-            heroCol->setSpacing(theme.scaled(8.0));
-
-            auto* heroBadge = new TintedIconBadge(
-                Icon::kPackage, theme.scaled(56.0), theme.scaled(26.0), theme.scaled(14.0), card);
-            heroCol->addWidget(heroBadge, 0, Qt::AlignHCenter);
-            heroCol->addSpacing(theme.scaled(6.0));
-
-            auto* titleLbl = new Label(QStringLiteral("创建酒馆备份"), TextRole::kTitle, card);
-            titleLbl->setAlignment(Qt::AlignHCenter);
-            titleLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-            heroCol->addWidget(titleLbl);
-
-            auto* subLbl = new Label(
-                QStringLiteral("将当前酒馆打包为 .stsync.zip 并保存到本地备份库"),
-                TextRole::kSecondary, card);
-            subLbl->setWordWrap(true);
-            subLbl->setAlignment(Qt::AlignHCenter);
-            subLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-            heroCol->addWidget(subLbl);
-            body->addLayout(heroCol);
-
-            // 3 Apple-style icon-badge feature rows (no harsh horizontal lines)
-            struct TipItem {
-                Icon icon;
-                QString title;
-                QString detail;
-            };
-            const QVector<TipItem> tips{
-                {Icon::kPackage, QStringLiteral("自动保存到本地备份库"),
-                 QStringLiteral("备份包保存在本机 ST-Sync 备份目录，随时可用于迁移或恢复。")},
-                {Icon::kFolder, QStringLiteral("分享、导出与删除"),
-                 QStringLiteral("如需导出分享给其他设备或清理旧备份，可前往「设置 › 数据与存储管理」。")},
-                {Icon::kShield, QStringLiteral("安全无损打包"),
-                 QStringLiteral("支持「完整备份」与「仅用户资料」两种范围，不会改动当前酒馆。")},
-            };
-            auto* tipsWrap = new QVBoxLayout();
-            tipsWrap->setContentsMargins(theme.scaled(4.0), theme.scaled(4.0),
-                                         theme.scaled(4.0), theme.scaled(8.0));
-            tipsWrap->setSpacing(theme.scaled(14.0));
-            for (const TipItem& tip : tips) {
-                auto* row = new QHBoxLayout();
-                row->setContentsMargins(0, 0, 0, 0);
-                row->setSpacing(theme.scaled(14.0));
-                auto* badge = new TintedIconBadge(
-                    tip.icon, theme.scaled(38.0), theme.scaled(18.0), theme.scaled(10.0), card);
-                row->addWidget(badge, 0, Qt::AlignTop);
-
-                auto* textCol = new QVBoxLayout();
-                textCol->setContentsMargins(0, 0, 0, 0);
-                textCol->setSpacing(theme.scaled(2.0));
-                auto* tTitle = new Label(tip.title, TextRole::kBody, card);
-                QFont tf = theme.fontBody();
-                tf.setWeight(QFont::DemiBold);
-                tTitle->setFont(tf);
-                textCol->addWidget(tTitle);
-                auto* tDetail = new Label(tip.detail, TextRole::kCaption, card);
-                tDetail->setWordWrap(true);
-                textCol->addWidget(tDetail);
-                row->addLayout(textCol, 1);
-                tipsWrap->addLayout(row);
-            }
-            body->addLayout(tipsWrap);
-
-            auto* footer = new QHBoxLayout();
-            footer->setContentsMargins(0, theme.scaled(6.0), 0, 0);
-            footer->setSpacing(theme.scaled(t.spaceSm));
-            m_dontShowCheck = new QCheckBox(QStringLiteral("不再显示此页"), card);
-            footer->addWidget(m_dontShowCheck, 1, Qt::AlignVCenter);
-
-            auto* cancelBtn = new Button(QStringLiteral("取消"), card);
-            cancelBtn->setVariant(Button::Variant::kGhost);
-            cancelBtn->setCompact(true);
-            connect(cancelBtn, &QAbstractButton::clicked, this, [this] { dismiss(false); });
-            footer->addWidget(cancelBtn);
-
-            auto* okBtn = new Button(QStringLiteral("继续创建"), card);
-            okBtn->setVariant(Button::Variant::kPrimary);
-            okBtn->setCompact(true);
-            connect(okBtn, &QAbstractButton::clicked, this, [this] { dismiss(true); });
-            footer->addWidget(okBtn);
-
-            body->addLayout(footer);
-            hWrap->addWidget(card);
-            hWrap->addStretch(1);
-            outer->addLayout(hWrap);
-            outer->addStretch(1);
-
-            if (!theme.reduceMotion()) {
-                auto* fx = new QGraphicsOpacityEffect(this);
-                fx->setOpacity(0.0);
-                setGraphicsEffect(fx);
-                auto* anim = new QPropertyAnimation(fx, "opacity", this);
-                anim->setDuration(180);
-                anim->setStartValue(0.0);
-                anim->setEndValue(1.0);
-                anim->setEasingCurve(QEasingCurve::OutCubic);
-                connect(anim, &QPropertyAnimation::finished, this, [this] { setGraphicsEffect(nullptr); });
-                anim->start(QAbstractAnimation::DeleteWhenStopped);
-            }
-            show();
-            raise();
-        }
-
-    protected:
-        bool eventFilter(QObject* watched, QEvent* event) override {
-            if (watched == m_host && event->type() == QEvent::Resize) {
-                setGeometry(m_host->rect());
-            }
-            return QWidget::eventFilter(watched, event);
-        }
-        void paintEvent(QPaintEvent*) override {
-            QPainter p(this);
-            const bool dark = Theme::instance().isDark();
-            p.fillRect(rect(), dark ? QColor(0, 0, 0, 145) : QColor(15, 23, 42, 95));
-        }
-
-    private:
-        void dismiss(bool proceed) {
-            if (m_closing) return;
-            m_closing = true;
-            if (proceed && m_dontShowCheck != nullptr && m_dontShowCheck->isChecked()) {
-                AppSettings::instance().setGuideDismissed(QStringLiteral("backup"), true);
-            }
-            if (m_host != nullptr) {
-                m_host->removeEventFilter(this);
-            }
-            auto cb = proceed ? std::move(m_onContinue) : std::function<void()>{};
-            if (Theme::instance().reduceMotion()) {
-                close();
-                if (cb) cb();
-                return;
-            }
-            auto* fx = new QGraphicsOpacityEffect(this);
-            fx->setOpacity(1.0);
-            setGraphicsEffect(fx);
-            auto* anim = new QPropertyAnimation(fx, "opacity", this);
-            anim->setDuration(150);
-            anim->setStartValue(1.0);
-            anim->setEndValue(0.0);
-            anim->setEasingCurve(QEasingCurve::InCubic);
-            connect(anim, &QPropertyAnimation::finished, this, [this, cb = std::move(cb)] {
-                close();
-                if (cb) cb();
-            });
-            anim->start(QAbstractAnimation::DeleteWhenStopped);
-        }
-
-        QWidget* m_host = nullptr;
-        QCheckBox* m_dontShowCheck = nullptr;
-        std::function<void()> m_onContinue;
-        bool m_closing = false;
-    };
-
-    new GuideSheetOverlay(hostWindow, [this] { runCreateBackupFlow(); });
+    runCreateBackupFlow();
 }
 
 void InstallPage::runCreateBackupFlow() {
@@ -2951,60 +2723,234 @@ void InstallPage::runCreateBackupFlow() {
         return;
     }
 
-    QMessageBox box(this);
-    box.setWindowTitle(QStringLiteral("选择备份范围"));
-    box.setText(QStringLiteral("选择要打包进本地备份（.stsync.zip）的内容："));
-    auto* fullBtn = box.addButton(QStringLiteral("完整备份（酒馆与附加目录）"), QMessageBox::AcceptRole);
-    auto* dataBtn = box.addButton(QStringLiteral("仅用户资料（data）"), QMessageBox::ActionRole);
-    box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
-    box.exec();
+    class ScopeOptionCard final : public QAbstractButton {
+    public:
+        ScopeOptionCard(Icon icon, const QString& title, const QString& subtitle, QWidget* parent)
+            : QAbstractButton(parent), m_icon(icon), m_subtitle(subtitle) {
+            setText(title);
+            setCheckable(true);
+            setCursor(Qt::PointingHandCursor);
+            setAttribute(Qt::WA_Hover, true);
+            setFocusPolicy(Qt::StrongFocus);
+            setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            setFixedHeight(Theme::instance().scaled(76.0));
+        }
 
-    QString layoutChoice;
-    if (box.clickedButton() == fullBtn) {
-        layoutChoice = QStringLiteral("full");
-    } else if (box.clickedButton() == dataBtn) {
-        layoutChoice = QStringLiteral("data-only");
-    } else {
-        return;
-    }
+    protected:
+        void enterEvent(QEnterEvent* event) override {
+            m_hovered = true;
+            update();
+            QAbstractButton::enterEvent(event);
+        }
+        void leaveEvent(QEvent* event) override {
+            m_hovered = false;
+            update();
+            QAbstractButton::leaveEvent(event);
+        }
+        void paintEvent(QPaintEvent*) override {
+            const Theme& theme = Theme::instance();
+            const ThemeTokens& t = theme.tokens();
+            const bool selected = isChecked();
+            const bool isDark = theme.isDark();
 
-    const QString backupsDir = QDir(app_state_directory(QStandardPaths::AppLocalDataLocation))
-                                   .filePath(QStringLiteral("backups"));
-    QDir().mkpath(backupsDir);
-    const QString fileName = suggested_archive_filename(QStringLiteral("backup"), layoutChoice, QString());
-    const QString outPath = QDir(backupsDir).filePath(fileName);
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
+            const double radius = theme.scaled(12.0);
 
-    const Profile snapshot = m_profile;
-    ArchiveExportOptions opts;
-    opts.layout = layoutChoice;
-    opts.kind = QStringLiteral("backup");
-    opts.outputPath = outPath;
-
-    m_createBackupButton->setEnabled(false);
-    m_createBackupButton->setSpinning(true);
-    auto* thread = QThread::create([this, snapshot, opts, fileName] {
-        QString err;
-        const bool ok = export_stsync_archive(snapshot, opts, &err);
-        QMetaObject::invokeMethod(this, [this, ok, err, fileName] {
-            if (m_createBackupButton != nullptr) {
-                m_createBackupButton->setSpinning(false);
-                m_createBackupButton->setEnabled(!m_running);
-                m_createBackupButton->flashFeedback(
-                    ok ? Icon::kCheck : Icon::kAlert,
-                    ok ? Button::FeedbackTone::kSuccess : Button::FeedbackTone::kDanger, 1800);
+            QColor bg = t.surface;
+            if (selected) {
+                bg = blend(t.surface, t.accent, isDark ? 0.16 : 0.08);
+            } else if (m_hovered) {
+                bg = blend(t.surface, t.hover, 0.7);
             }
-            if (ok) {
-                ToastHost::show(
-                    this, QStringLiteral("备份创建完成"),
-                    QStringLiteral("%1 已保存，可在「设置 › 数据与存储管理」中导出或删除。").arg(fileName),
-                    ToastTone::kSuccess);
-            } else {
-                ToastHost::show(this, QStringLiteral("创建备份失败"), err, ToastTone::kDanger);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(bg);
+            painter.drawRoundedRect(r, radius, radius);
+
+            QPen borderPen(selected ? t.accent : (m_hovered ? t.borderStrong : t.border));
+            borderPen.setWidthF(selected ? 1.5 : 1.0);
+            painter.setPen(borderPen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(r, radius, radius);
+
+            const double padX = theme.scaled(16.0);
+            const double badgeSz = theme.scaled(38.0);
+            const QRectF badgeRect(r.left() + padX, r.center().y() - badgeSz / 2.0, badgeSz, badgeSz);
+            QColor badgeBg = t.accent;
+            badgeBg.setAlphaF(selected ? (isDark ? 0.24f : 0.14f) : (isDark ? 0.14f : 0.08f));
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(badgeBg);
+            painter.drawRoundedRect(badgeRect, theme.scaled(10.0), theme.scaled(10.0));
+            paintAnimatedIcon(painter, m_icon, badgeRect.center(), theme.scaled(18.0), t.accent,
+                              m_hovered ? 1.0 : 0.0, isDown() ? 1.0 : 0.0, theme.reduceMotion(), 0.0);
+
+            const double rightIconSz = theme.scaled(16.0);
+            const QPointF rightCenter(r.right() - padX - rightIconSz / 2.0, r.center().y());
+            if (selected) {
+                paintAnimatedIcon(painter, Icon::kCheck, rightCenter, rightIconSz, t.accent,
+                                  0.0, 0.0, true, 0.0);
             }
-        }, Qt::QueuedConnection);
+
+            const double textLeft = badgeRect.right() + theme.scaled(14.0);
+            const double textRight = rightCenter.x() - rightIconSz / 2.0 - theme.scaled(10.0);
+            const double textW = std::max(0.0, textRight - textLeft);
+
+            const QFont titleFont = theme.fontSection();
+            const QFont subFont = theme.fontCaption();
+            const QFontMetricsF titleFm(titleFont);
+            const QFontMetricsF subFm(subFont);
+            const double gap = theme.scaled(3.0);
+            const double totalH = titleFm.height() + gap + subFm.height();
+            const double top = r.center().y() - totalH / 2.0;
+
+            painter.setFont(titleFont);
+            painter.setPen(t.textPrimary);
+            painter.drawText(QRectF(textLeft, top, textW, titleFm.height()),
+                             Qt::AlignLeft | Qt::AlignVCenter,
+                             titleFm.elidedText(text(), Qt::ElideRight, textW));
+            painter.setFont(subFont);
+            painter.setPen(t.textSecondary);
+            painter.drawText(QRectF(textLeft, top + titleFm.height() + gap, textW, subFm.height()),
+                             Qt::AlignLeft | Qt::AlignVCenter,
+                             subFm.elidedText(m_subtitle, Qt::ElideRight, textW));
+        }
+
+    private:
+        Icon m_icon;
+        QString m_subtitle;
+        bool m_hovered = false;
+    };
+
+    const Theme& theme = Theme::instance();
+    auto* content = new QWidget();
+    auto* contentLayout = new QVBoxLayout(content);
+    contentLayout->setContentsMargins(0, theme.scaled(4.0), 0, theme.scaled(4.0));
+    contentLayout->setSpacing(theme.scaled(12.0));
+
+    auto* introLbl = new Label(
+        QStringLiteral("选择要打包进本地备份（.stsync.zip）的内容："),
+        TextRole::kSecondary, content);
+    introLbl->setWordWrap(true);
+    contentLayout->addWidget(introLbl);
+
+    auto* fullCard = new ScopeOptionCard(
+        Icon::kPackage, QStringLiteral("完整备份（酒馆与附加目录）"),
+        QStringLiteral("包含 SillyTavern 本体、角色卡、聊天记录与附加目录，适合跨设备迁移"),
+        content);
+    auto* dataCard = new ScopeOptionCard(
+        Icon::kFolder, QStringLiteral("仅用户资料（data）"),
+        QStringLiteral("仅包含角色卡、聊天记录与个人配置，体积更小、打包更快"),
+        content);
+    fullCard->setChecked(true);
+    connect(fullCard, &QAbstractButton::clicked, content, [fullCard, dataCard] {
+        fullCard->setChecked(true);
+        dataCard->setChecked(false);
     });
-    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-    thread->start();
+    connect(dataCard, &QAbstractButton::clicked, content, [fullCard, dataCard] {
+        dataCard->setChecked(true);
+        fullCard->setChecked(false);
+    });
+    contentLayout->addWidget(fullCard);
+    contentLayout->addWidget(dataCard);
+
+    TaskSheetConfig taskCfg;
+    taskCfg.variant = TaskSheetConfig::Variant::kWizard;
+    taskCfg.title = QStringLiteral("创建酒馆备份");
+    taskCfg.size = SheetSize{540, 0, 420, 32};
+    taskCfg.cancelText = QStringLiteral("取消");
+    taskCfg.nextText = QStringLiteral("开始备份");
+
+    auto* sheet = new TaskSheet(taskCfg, content);
+    sheet->setSheetId(QStringLiteral("task:create_backup"));
+    sheet->setBackVisible(false);
+
+    QPointer<InstallPage> pageGuard(this);
+    sheet->setOnNext([this, pageGuard, sheet, fullCard] {
+        if (!pageGuard) return;
+        const QString layoutChoice = fullCard->isChecked() ? QStringLiteral("full")
+                                                           : QStringLiteral("data-only");
+        sheet->closeSheet(SheetResult::kAccepted);
+
+        const TavernInstance* curActive = m_profile.active_instance();
+        if (curActive == nullptr || m_profile.data_space_root.empty()) {
+            ToastHost::show(this, QStringLiteral("尚未配置酒馆"),
+                            QStringLiteral("请先完成酒馆配置后再创建备份。"), ToastTone::kWarning);
+            return;
+        }
+        const QString backupsDir = QDir(app_state_directory(QStandardPaths::AppLocalDataLocation))
+                                       .filePath(QStringLiteral("backups"));
+        QDir().mkpath(backupsDir);
+        const QString fileName = suggested_archive_filename(QStringLiteral("backup"), layoutChoice, QString());
+        const QString outPath = QDir(backupsDir).filePath(fileName);
+
+        const Profile snapshot = m_profile;
+        ArchiveExportOptions opts;
+        opts.layout = layoutChoice;
+        opts.kind = QStringLiteral("backup");
+        opts.outputPath = outPath;
+
+        if (m_createBackupButton != nullptr) {
+            m_createBackupButton->setEnabled(false);
+            m_createBackupButton->setSpinning(true);
+        }
+        auto* thread = QThread::create([this, pageGuard, snapshot, opts, fileName] {
+            QString err;
+            const bool ok = export_stsync_archive(snapshot, opts, &err);
+            QMetaObject::invokeMethod(this, [this, pageGuard, ok, err, fileName] {
+                if (!pageGuard) return;
+                if (m_createBackupButton != nullptr) {
+                    m_createBackupButton->setSpinning(false);
+                    m_createBackupButton->setEnabled(!m_running);
+                    m_createBackupButton->flashFeedback(
+                        ok ? Icon::kCheck : Icon::kAlert,
+                        ok ? Button::FeedbackTone::kSuccess : Button::FeedbackTone::kDanger, 1800);
+                }
+                if (ok) {
+                    ToastHost::show(
+                        this, QStringLiteral("备份创建完成"),
+                        QStringLiteral("%1 已保存，可在「设置 › 数据与存储管理」中导出或删除。").arg(fileName),
+                        ToastTone::kSuccess);
+                } else {
+                    ToastHost::show(this, QStringLiteral("创建备份失败"), err, ToastTone::kDanger);
+                }
+            }, Qt::QueuedConnection);
+        });
+        connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+        thread->start();
+    });
+
+    sheet->showInWindow(this);
+
+    // After the backup TaskSheet enters, animate the InfoSheet tutorial on top (InfoLayer > TaskLayer).
+    if (!AppSettings::instance().isGuideDismissed(QStringLiteral("backup"))) {
+        QPointer<TaskSheet> sheetGuard(sheet);
+        QTimer::singleShot(theme.reduceMotion() ? 0 : 200, this, [this, pageGuard, sheetGuard] {
+            if (!pageGuard || !sheetGuard || sheetGuard->state() == ModalSheet::State::kClosed ||
+                sheetGuard->state() == ModalSheet::State::kExiting) {
+                return;
+            }
+            const QVector<GuideTip> tips{
+                {Icon::kPackage, QStringLiteral("自动保存到本地备份库"),
+                 QStringLiteral("备份包保存在本机 ST-Sync 备份目录，随时可用于迁移或恢复。")},
+                {Icon::kFolder, QStringLiteral("分享、导出与删除"),
+                 QStringLiteral("如需导出分享给其他设备或清理旧备份，可前往「设置 › 数据与存储管理」。")},
+                {Icon::kShield, QStringLiteral("安全无损打包"),
+                 QStringLiteral("支持「完整备份」与「仅用户资料」两种范围，不会改动当前酒馆。")},
+            };
+            InfoSheetConfig infoCfg;
+            infoCfg.variant = InfoSheetConfig::Variant::kAcknowledge;
+            infoCfg.guideKey = QStringLiteral("backup");
+            infoCfg.dontShowText = QStringLiteral("不再显示");
+            infoCfg.confirmText = QStringLiteral("确认");
+            infoCfg.size = SheetSize{520, 0, 380, 32};
+
+            auto* tipsView = new GuideTipsView(
+                Icon::kPackage, QStringLiteral("创建酒馆备份"),
+                QStringLiteral("将当前酒馆打包为 .stsync.zip 并保存到本地备份库"), tips);
+            InfoSheet::showOnce(this, infoCfg, tipsView);
+        });
+    }
 }
 
 }  // namespace stsync::desktop

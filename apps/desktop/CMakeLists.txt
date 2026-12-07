@@ -284,6 +284,8 @@ set(STSYNC_DESKTOP_SOURCES
 
     src/widgets/primitives.hpp
     src/widgets/primitives.cpp
+    src/widgets/modal_sheet.hpp
+    src/widgets/modal_sheet.cpp
     src/widgets/nav_sidebar.hpp
     src/widgets/nav_sidebar.cpp
     src/widgets/context_toolbar.hpp

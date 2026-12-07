@@ -210,19 +210,15 @@ fun SetupGuideSheet(
 
     var visible by remember(guideKey) { mutableStateOf(false) }
     var closing by remember(guideKey) { mutableStateOf(false) }
-    var dontShowAgain by remember(guideKey) { mutableStateOf(false) }
 
     LaunchedEffect(guideKey) {
         visible = true
     }
 
-    // Dismissible strictly via the Continue button.
-    BackHandler(enabled = true) { }
-
-    fun closeWithContinue() {
+    fun closeSheet(persistDontShow: Boolean) {
         if (closing) return
         closing = true
-        if (dontShowAgain) {
+        if (persistDontShow) {
             SetupGuideStore.setDismissed(context.applicationContext, guideKey, true)
         }
         if (reducedMotion) {
@@ -235,6 +231,9 @@ fun SetupGuideSheet(
             }
         }
     }
+
+    // Back key closes without persisting "don't show again" (matches Desktop Esc).
+    BackHandler(enabled = true) { closeSheet(persistDontShow = false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -389,37 +388,24 @@ fun SetupGuideSheet(
                     Spacer(Modifier.height(24.dp))
                 }
 
-                // Pinned sticky footer — always anchored cleanly above the navigation bar.
-                Column(
+                // Pinned sticky footer — two explicit buttons: "不再显示" and "确认".
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { dontShowAgain = !dontShowAgain }
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = dontShowAgain,
-                            onCheckedChange = { dontShowAgain = it },
-                            colors = CheckboxDefaults.colors(checkedColor = palette.accent),
-                        )
-                        Text(
-                            text = "不再显示此页",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.textSecondary,
-                        )
-                    }
+                    GlassSecondaryButton(
+                        text = "不再显示",
+                        onClick = { closeSheet(persistDontShow = true) },
+                        modifier = Modifier.weight(1f),
+                    )
                     GlassPrimaryButton(
-                        text = "继续",
-                        onClick = ::closeWithContinue,
-                        modifier = Modifier.fillMaxWidth(),
+                        text = "确认",
+                        onClick = { closeSheet(persistDontShow = false) },
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }

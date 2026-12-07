@@ -43,6 +43,7 @@
 #include "pages/native_connection_dialog.hpp"
 #include "app/native_connection_coordinator.hpp"
 #include "runtime/native_task_store.hpp"
+#include "widgets/modal_sheet.hpp"
 #include "stsync/core/relative_path.hpp"
 #include "stsync/core/sha256.hpp"
 #include "stsync/core/utf8.hpp"
@@ -191,11 +192,13 @@ std::string instance_relative_path(const core::TavernCandidate& candidate, const
 
 class StepSlideOverlay final : public QWidget {
 public:
-    StepSlideOverlay(const QPixmap& fromSnap, const QPixmap& toSnap, int direction, QWidget* parent)
+    StepSlideOverlay(const QPixmap& fromSnap, const QPixmap& toSnap, int direction,
+                     QWidget* parent, std::function<void()> onDone = {})
         : QWidget(parent),
           m_from(fromSnap),
           m_to(toSnap),
-          m_dir(direction >= 0 ? 1 : -1) {
+          m_dir(direction >= 0 ? 1 : -1),
+          m_onDone(std::move(onDone)) {
         setObjectName(QStringLiteral("stsyncStepSlideOverlay"));
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
         setGeometry(parent->rect());
@@ -206,13 +209,15 @@ public:
         m_timer->setInterval(16);
         m_elapsed.start();
         connect(m_timer, &QTimer::timeout, this, [this] {
-            const double raw = std::clamp(static_cast<double>(m_elapsed.elapsed()) / 230.0, 0.0, 1.0);
+            const double raw = std::clamp(static_cast<double>(m_elapsed.elapsed()) / 220.0, 0.0, 1.0);
             const double inv = 1.0 - raw;
             m_progress = 1.0 - inv * inv * inv;
             if (raw >= 1.0) {
                 m_timer->stop();
                 hide();
+                auto cb = std::move(m_onDone);
                 deleteLater();
+                if (cb) cb();
                 return;
             }
             if (parentWidget() != nullptr && geometry() != parentWidget()->rect()) {
@@ -253,6 +258,7 @@ private:
     QTimer* m_timer = nullptr;
     QElapsedTimer m_elapsed;
     double m_progress = 0.0;
+    std::function<void()> m_onDone;
 };
 
 class StepProgressBar final : public QWidget {
@@ -274,10 +280,9 @@ public:
     QSize sizeHint() const override {
         const Theme& theme = Theme::instance();
         const int kSteps = qMax(1, m_total);
-        const double activeW = theme.scaled(22.0);
-        const double dotW = theme.scaled(6.0);
-        const double gap = theme.scaled(7.0);
-        const double totalW = activeW + std::max(0, kSteps - 1) * dotW + std::max(0, kSteps - 1) * gap + theme.scaled(8.0);
+        const double segW = theme.scaled(22.0);
+        const double gap = theme.scaled(6.0);
+        const double totalW = kSteps * segW + std::max(0, kSteps - 1) * gap + theme.scaled(8.0);
         return QSize(static_cast<int>(std::ceil(totalW)), height());
     }
 
@@ -290,25 +295,26 @@ protected:
         painter.setPen(Qt::NoPen);
 
         const int kSteps = qMax(1, m_total);
-        const double activeW = theme.scaled(22.0);
-        const double dotW = theme.scaled(6.0);
-        const double gap = theme.scaled(7.0);
-        const double h = theme.scaled(6.0);
+        const double segW = theme.scaled(22.0);
+        const double gap = theme.scaled(6.0);
+        const double h = theme.scaled(4.0);
         const double r = h / 2.0;
-        const double totalW = activeW + std::max(0, kSteps - 1) * dotW + std::max(0, kSteps - 1) * gap;
+        const double totalW = kSteps * segW + std::max(0, kSteps - 1) * gap;
         double x = (width() - totalW) / 2.0;
         const double y = (height() - h) / 2.0;
 
         for (int i = 0; i < kSteps; ++i) {
             const bool active = (i == m_step);
-            const double w = active ? activeW : dotW;
-            QColor color = active ? t.accent : t.borderStrong;
-            if (!active) {
-                color.setAlphaF(theme.isDark() ? 0.45f : 0.55f);
+            const bool done = (i < m_step);
+            QColor color = (active || done) ? t.accent : t.borderStrong;
+            if (done) {
+                color.setAlphaF(theme.isDark() ? 0.55f : 0.45f);
+            } else if (!active) {
+                color.setAlphaF(theme.isDark() ? 0.35f : 0.45f);
             }
             painter.setBrush(color);
-            painter.drawRoundedRect(QRectF(x, y, w, h), r, r);
-            x += w + gap;
+            painter.drawRoundedRect(QRectF(x, y, segW, h), r, r);
+            x += segW + gap;
         }
     }
 
@@ -559,7 +565,7 @@ SetupDialog::SetupDialog(QWidget* parent) : QDialog(parent) {
                 break;
             case kStepSource:
                 selectBranch(m_branch);
-                showSourceGuideIfNeeded(m_branch, [this] { nextStep(); });
+                nextStep();
                 break;
             case kStepConfig:
                 validateAndDetect();
@@ -828,10 +834,8 @@ void SetupDialog::buildSourceStep() {
         });
         card->onDoubleActivated = [this, branch = entry.branch] {
             selectBranch(branch);
-            showSourceGuideIfNeeded(branch, [this] {
-                switchToStep(kStepConfig);
-                updateNavigation();
-            });
+            switchToStep(kStepConfig);
+            updateNavigation();
         };
         m_branchCards.append(card);
         layout->addWidget(card);
@@ -1294,26 +1298,16 @@ void SetupDialog::openSourceSelection() {
     updateNavigation();
 }
 
-void SetupDialog::showSourceGuideIfNeeded(int branch, std::function<void()> onContinue) {
+void SetupDialog::showSourceGuideIfNeeded(int branch) {
+    if (!m_embeddedInSheet) return;
     const QString key = branch == kExisting ? QStringLiteral("source_existing")
                         : branch == kGithub ? QStringLiteral("source_github")
                         : branch == kPeer   ? QStringLiteral("source_peer")
                                             : QStringLiteral("source_archive");
-    if (!m_embeddedInSheet || AppSettings::instance().isGuideDismissed(key)) {
-        if (onContinue) onContinue();
-        return;
-    }
-    QWidget* hostWindow = window();
-    if (hostWindow == nullptr) {
-        if (onContinue) onContinue();
+    if (AppSettings::instance().isGuideDismissed(key)) {
         return;
     }
 
-    struct GuideTip {
-        Icon icon;
-        QString title;
-        QString detail;
-    };
     Icon heroIcon = Icon::kFolder;
     QString title;
     QString subtitle;
@@ -1368,171 +1362,24 @@ void SetupDialog::showSourceGuideIfNeeded(int branch, std::function<void()> onCo
         };
     }
 
-    class SourceGuideOverlay final : public QWidget {
-    public:
-        SourceGuideOverlay(QWidget* host, const QString& guideKey, Icon hIcon,
-                           const QString& hTitle, const QString& hSub,
-                           const QVector<GuideTip>& items, std::function<void()> cb)
-            : QWidget(host), m_host(host), m_key(guideKey), m_cb(std::move(cb)) {
-            setAttribute(Qt::WA_DeleteOnClose);
-            setFocusPolicy(Qt::StrongFocus);
-            setGeometry(host->rect());
-            host->installEventFilter(this);
+    InfoSheetConfig cfg;
+    cfg.variant = InfoSheetConfig::Variant::kAcknowledge;
+    cfg.guideKey = key;
+    cfg.dontShowText = QStringLiteral("不再显示");
+    cfg.confirmText = QStringLiteral("确认");
+    cfg.size = SheetSize{520, 0, 380, 32};
 
-            const Theme& theme = Theme::instance();
-            const ThemeTokens& t = theme.tokens();
+    auto* tipsView = new GuideTipsView(heroIcon, title, subtitle, tips);
+    InfoSheet::showOnce(this, cfg, tipsView);
+}
 
-            class Badge final : public QWidget {
-            public:
-                Badge(Icon ic, int boxSz, int icSz, int rad, QWidget* p)
-                    : QWidget(p), m_ic(ic), m_icSz(icSz), m_rad(rad) { setFixedSize(boxSz, boxSz); }
-            protected:
-                void paintEvent(QPaintEvent*) override {
-                    const Theme& th = Theme::instance();
-                    QPainter p(this);
-                    p.setRenderHint(QPainter::Antialiasing, true);
-                    QColor bg = th.tokens().accent;
-                    bg.setAlphaF(th.isDark() ? 0.18f : 0.10f);
-                    p.setPen(Qt::NoPen);
-                    p.setBrush(bg);
-                    p.drawRoundedRect(QRectF(rect()), m_rad, m_rad);
-                    paintAnimatedIcon(p, m_ic, QRectF(rect()).center(), m_icSz,
-                                      th.tokens().accent, 0.0, 0.0, true, 0.0);
-                }
-            private:
-                Icon m_ic;
-                int m_icSz;
-                int m_rad;
-            };
-
-            auto* outer = new QVBoxLayout(this);
-            outer->setContentsMargins(theme.scaled(24.0), theme.scaled(24.0),
-                                      theme.scaled(24.0), theme.scaled(24.0));
-            outer->addStretch(1);
-            auto* hWrap = new QHBoxLayout();
-            hWrap->addStretch(1);
-
-            auto* card = new Card(this);
-            card->setElevated(true);
-            card->setFixedWidth(theme.scaled(520.0));
-            auto* body = card->body();
-            body->setContentsMargins(theme.scaled(32.0), theme.scaled(30.0),
-                                     theme.scaled(32.0), theme.scaled(24.0));
-            body->setSpacing(theme.scaled(18.0));
-
-            auto* hero = new QVBoxLayout();
-            hero->setContentsMargins(0, 0, 0, theme.scaled(4.0));
-            hero->setSpacing(theme.scaled(8.0));
-            auto* heroBadge = new Badge(hIcon, theme.scaled(56.0), theme.scaled(26.0), theme.scaled(14.0), card);
-            hero->addWidget(heroBadge, 0, Qt::AlignHCenter);
-            hero->addSpacing(theme.scaled(6.0));
-            auto* titleLbl = new Label(hTitle, TextRole::kTitle, card);
-            titleLbl->setAlignment(Qt::AlignHCenter);
-            titleLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-            hero->addWidget(titleLbl);
-            auto* subLbl = new Label(hSub, TextRole::kSecondary, card);
-            subLbl->setWordWrap(true);
-            subLbl->setAlignment(Qt::AlignHCenter);
-            subLbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-            hero->addWidget(subLbl);
-            body->addLayout(hero);
-
-            auto* tipsWrap = new QVBoxLayout();
-            tipsWrap->setContentsMargins(theme.scaled(4.0), theme.scaled(4.0),
-                                         theme.scaled(4.0), theme.scaled(8.0));
-            tipsWrap->setSpacing(theme.scaled(16.0));
-            for (const GuideTip& item : items) {
-                auto* row = new QHBoxLayout();
-                row->setContentsMargins(0, 0, 0, 0);
-                row->setSpacing(theme.scaled(14.0));
-                row->addWidget(new Badge(item.icon, theme.scaled(38.0), theme.scaled(18.0), theme.scaled(10.0), card),
-                               0, Qt::AlignTop);
-                auto* col = new QVBoxLayout();
-                col->setContentsMargins(0, 0, 0, 0);
-                col->setSpacing(theme.scaled(2.0));
-                auto* tl = new Label(item.title, TextRole::kBody, card);
-                QFont tf = theme.fontBody();
-                tf.setWeight(QFont::DemiBold);
-                tl->setFont(tf);
-                col->addWidget(tl);
-                auto* dl = new Label(item.detail, TextRole::kCaption, card);
-                dl->setWordWrap(true);
-                col->addWidget(dl);
-                row->addLayout(col, 1);
-                tipsWrap->addLayout(row);
-            }
-            body->addLayout(tipsWrap);
-
-            auto* footer = new QHBoxLayout();
-            footer->setContentsMargins(0, theme.scaled(6.0), 0, 0);
-            footer->setSpacing(theme.scaled(t.spaceSm));
-            m_check = new QCheckBox(QStringLiteral("不再显示此页"), card);
-            footer->addWidget(m_check, 1, Qt::AlignVCenter);
-            auto* cancelBtn = new Button(QStringLiteral("返回"), card);
-            cancelBtn->setVariant(Button::Variant::kGhost);
-            cancelBtn->setCompact(true);
-            connect(cancelBtn, &QAbstractButton::clicked, this, [this] { dismiss(false); });
-            footer->addWidget(cancelBtn);
-            auto* okBtn = new Button(QStringLiteral("继续"), card);
-            okBtn->setVariant(Button::Variant::kPrimary);
-            okBtn->setCompact(true);
-            connect(okBtn, &QAbstractButton::clicked, this, [this] { dismiss(true); });
-            footer->addWidget(okBtn);
-            body->addLayout(footer);
-
-            hWrap->addWidget(card);
-            hWrap->addStretch(1);
-            outer->addLayout(hWrap);
-            outer->addStretch(1);
-
-            if (!theme.reduceMotion()) {
-                auto* fx = new QGraphicsOpacityEffect(this);
-                fx->setOpacity(0.0);
-                setGraphicsEffect(fx);
-                auto* anim = new QPropertyAnimation(fx, "opacity", this);
-                anim->setDuration(180);
-                anim->setStartValue(0.0);
-                anim->setEndValue(1.0);
-                anim->setEasingCurve(QEasingCurve::OutCubic);
-                connect(anim, &QPropertyAnimation::finished, this, [this] { setGraphicsEffect(nullptr); });
-                anim->start(QAbstractAnimation::DeleteWhenStopped);
-            }
-            show();
-            raise();
-        }
-
-    protected:
-        bool eventFilter(QObject* w, QEvent* e) override {
-            if (w == m_host && e->type() == QEvent::Resize) setGeometry(m_host->rect());
-            return QWidget::eventFilter(w, e);
-        }
-        void paintEvent(QPaintEvent*) override {
-            QPainter p(this);
-            const bool dark = Theme::instance().isDark();
-            p.fillRect(rect(), dark ? QColor(0, 0, 0, 145) : QColor(15, 23, 42, 95));
-        }
-
-    private:
-        void dismiss(bool proceed) {
-            if (m_closing) return;
-            m_closing = true;
-            if (proceed && m_check != nullptr && m_check->isChecked()) {
-                AppSettings::instance().setGuideDismissed(m_key, true);
-            }
-            if (m_host != nullptr) m_host->removeEventFilter(this);
-            auto cb = proceed ? std::move(m_cb) : std::function<void()>{};
-            close();
-            if (cb) cb();
-        }
-
-        QWidget* m_host = nullptr;
-        QString m_key;
-        QCheckBox* m_check = nullptr;
-        std::function<void()> m_cb;
-        bool m_closing = false;
-    };
-
-    new SourceGuideOverlay(hostWindow, key, heroIcon, title, subtitle, tips, std::move(onContinue));
+void SetupDialog::onStepEntered(int stepIndex, quint64 seq) {
+    if (seq != m_stepTransitionSeq || m_stack == nullptr || m_stack->currentIndex() != stepIndex) {
+        return;
+    }
+    if (stepIndex == kStepConfig) {
+        showSourceGuideIfNeeded(m_branch);
+    }
 }
 
 int SetupDialog::execInWindow(QWidget* hostWindow) {
@@ -1540,106 +1387,71 @@ int SetupDialog::execInWindow(QWidget* hostWindow) {
         return exec();
     }
 
-    // Full-window soft scrim + centered rounded elevated sheet hosting this SetupDialog.
-    class SetupSheetBackdrop final : public QWidget {
-    public:
-        explicit SetupSheetBackdrop(QWidget* host) : QWidget(host), m_host(host) {
-            setFocusPolicy(Qt::StrongFocus);
-            setGeometry(host->rect());
-            host->installEventFilter(this);
-        }
-        ~SetupSheetBackdrop() override {
-            if (m_host != nullptr) {
-                m_host->removeEventFilter(this);
-            }
-        }
+    TaskSheetConfig cfg;
+    cfg.variant = TaskSheetConfig::Variant::kWizard;
+    cfg.title = windowTitle();
+    cfg.size = SheetSize{680, 600, 520, 32};
+    cfg.compactChrome = true;
 
-    protected:
-        bool eventFilter(QObject* watched, QEvent* event) override {
-            if (watched == m_host && event->type() == QEvent::Resize) {
-                setGeometry(m_host->rect());
-            }
-            return QWidget::eventFilter(watched, event);
-        }
-        void paintEvent(QPaintEvent*) override {
-            QPainter p(this);
-            const bool dark = Theme::instance().isDark();
-            p.fillRect(rect(), dark ? QColor(0, 0, 0, 150) : QColor(15, 23, 42, 92));
-        }
-
-    private:
-        QWidget* m_host = nullptr;
-    };
-
-    const Theme& theme = Theme::instance();
-    SetupSheetBackdrop backdrop(hostWindow);
-    auto* outer = new QVBoxLayout(&backdrop);
-    outer->setContentsMargins(theme.scaled(24.0), theme.scaled(24.0),
-                              theme.scaled(24.0), theme.scaled(24.0));
-    outer->addStretch(1);
-
-    auto* hWrap = new QHBoxLayout();
-    hWrap->addStretch(1);
-
-    auto* sheetCard = new Card(&backdrop);
-    sheetCard->setElevated(true);
-    sheetCard->setPadded(false);
-    const int sheetW = qMin(theme.scaled(680.0), qMax(theme.scaled(520.0), hostWindow->width() - theme.scaled(64.0)));
-    const int sheetH = qMin(theme.scaled(600.0), qMax(theme.scaled(460.0), hostWindow->height() - theme.scaled(64.0)));
-    sheetCard->setFixedSize(sheetW, sheetH);
-
-    // Reparent SetupDialog into the centered rounded sheet card with transparent dialog background
-    // so sheetCard's crisp rounded corners show through cleanly.
     m_embeddedInSheet = true;
     setWindowFlags(Qt::Widget);
-    setParent(sheetCard);
     setAttribute(Qt::WA_TranslucentBackground, true);
     setAutoFillBackground(false);
     setStyleSheet(QStringLiteral("QDialog { background: transparent; }"));
     setMinimumSize(0, 0);
     setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
-    sheetCard->body()->addWidget(this, 1);
 
-    hWrap->addWidget(sheetCard);
-    hWrap->addStretch(1);
-    outer->addLayout(hWrap);
-    outer->addStretch(1);
+    auto* sheet = new TaskSheet(cfg, this);
+    sheet->setSheetId(QStringLiteral("task:setup_dialog"));
+    sheet->setOnCancel([this] { reject(); });
 
     QEventLoop loop;
     int finalResult = QDialog::Rejected;
-    auto conn = connect(this, &QDialog::finished, &loop, [&](int res) {
+    bool detached = false;
+    auto detachDialog = [this, hostWindow, &detached] {
+        if (detached) return;
+        detached = true;
+        hide();
+        m_embeddedInSheet = false;
+        setAttribute(Qt::WA_TranslucentBackground, false);
+        setStyleSheet(QString());
+        setParent(hostWindow, Qt::Dialog);
+    };
+
+    auto dlgConn = connect(this, &QDialog::finished, sheet, [sheet, &finalResult](int res) {
         finalResult = res;
+        sheet->closeSheet(res == QDialog::Accepted ? SheetResult::kAccepted : SheetResult::kRejected);
+    });
+    auto aboutConn = connect(sheet, &ModalSheet::aboutToClose, this, [detachDialog](SheetResult) {
+        detachDialog();
+    });
+    auto doneConn = connect(sheet, &ModalSheet::finished, &loop, [&loop, detachDialog](SheetResult) {
+        detachDialog();
+        loop.quit();
+    });
+    QPointer<OverlayHost> host = OverlayHost::of(hostWindow);
+    auto hostConn = connect(host, &QObject::destroyed, &loop, [&loop, detachDialog] {
+        detachDialog();
         loop.quit();
     });
 
-    if (!theme.reduceMotion()) {
-        auto* fx = new QGraphicsOpacityEffect(&backdrop);
-        fx->setOpacity(0.0);
-        backdrop.setGraphicsEffect(fx);
-        auto* anim = new QPropertyAnimation(fx, "opacity", &backdrop);
-        anim->setDuration(180);
-        anim->setStartValue(0.0);
-        anim->setEndValue(1.0);
-        anim->setEasingCurve(QEasingCurve::OutCubic);
-        connect(anim, &QPropertyAnimation::finished, &backdrop, [&backdrop] {
-            backdrop.setGraphicsEffect(nullptr);
+    show();
+    sheet->showInWindow(hostWindow);
+
+    // If opened directly onto kStepConfig (e.g. openBranchConfig), show its InfoSheet after enter settles.
+    if (m_stack != nullptr && m_stack->currentIndex() == kStepConfig) {
+        const quint64 seq = ++m_stepTransitionSeq;
+        QTimer::singleShot(Theme::instance().reduceMotion() ? 0 : 210, this, [this, seq] {
+            onStepEntered(kStepConfig, seq);
         });
-        anim->start(QAbstractAnimation::DeleteWhenStopped);
     }
 
-    backdrop.show();
-    backdrop.raise();
-    show();
-    setFocus(Qt::ActiveWindowFocusReason);
-    loop.exec();
-    disconnect(conn);
-
-    // Detach cleanly before `backdrop` goes out of scope so `this` (stack-allocated) isn't double-deleted.
-    hide();
-    m_embeddedInSheet = false;
-    setAttribute(Qt::WA_TranslucentBackground, false);
-    setStyleSheet(QString());
-    setParent(hostWindow, Qt::Dialog);
+    loop.exec(QEventLoop::DialogExec);
+    disconnect(dlgConn);
+    disconnect(aboutConn);
+    disconnect(doneConn);
+    disconnect(hostConn);
+    detachDialog();
     return finalResult;
 }
 
@@ -1697,8 +1509,11 @@ void SetupDialog::switchToStep(int targetIndex) {
     const int current = m_stack->currentIndex();
     if (clamped == current) return;
 
+    const quint64 seq = ++m_stepTransitionSeq;
+
     if (!isVisible() || Theme::instance().reduceMotion() || m_stack->width() < 80) {
         m_stack->setCurrentIndex(clamped);
+        QTimer::singleShot(0, this, [this, clamped, seq] { onStepEntered(clamped, seq); });
         return;
     }
 
@@ -1715,7 +1530,9 @@ void SetupDialog::switchToStep(int targetIndex) {
         }
     }
     const QPixmap toSnap = m_stack->grab();
-    new StepSlideOverlay(fromSnap, toSnap, clamped > current ? 1 : -1, m_stack);
+    new StepSlideOverlay(fromSnap, toSnap, clamped > current ? 1 : -1, m_stack, [this, clamped, seq] {
+        onStepEntered(clamped, seq);
+    });
 }
 
 void SetupDialog::nextStep() {

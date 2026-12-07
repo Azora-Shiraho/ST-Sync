@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.lifecycleScope
 import stsync.android.ui.ActivityPage
@@ -197,8 +198,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val liquidBackdrop = if (uiMaterial == UiMaterial.Glass) stsync.android.ui.rememberLiquidBackdropState() else null
+                val overlayHostState = remember { stsync.android.ui.OverlayHostState() }
                 androidx.compose.runtime.CompositionLocalProvider(
                     stsync.android.ui.LocalLiquidBackdrop provides liquidBackdrop,
+                    stsync.android.ui.LocalOverlayHost provides overlayHostState,
                 ) {
                 AuroraBackground {
                     val isGlass = uiMaterial == UiMaterial.Glass
@@ -619,7 +622,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                SetupGuideOverlay(guideHostState)
                 stsync.android.ui.ConnectComputerSheetOverlay(
                     visible = showConnectSheet,
                     node = node,
@@ -653,6 +655,10 @@ class MainActivity : ComponentActivity() {
                         showOnboardingSheet = false
                     },
                 )
+                stsync.android.ui.OverlayHost(overlayHostState)
+                Box(Modifier.fillMaxSize().zIndex(35f)) {
+                    SetupGuideOverlay(guideHostState)
+                }
                 }
                 }
             }
