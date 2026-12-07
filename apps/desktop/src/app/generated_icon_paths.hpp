@@ -74,7 +74,7 @@ inline const char* generatedIconSvgMarkup(Icon icon) {
         case Icon::kShield:
             return "<path d=\"M12 4 18.4 6.4v4.9c0 4-2.5 7.1-6.4 8.4-3.9-1.3-6.4-4.4-6.4-8.4V6.4z\"/><path d=\"M9.4 12.2 11.4 14.2 14.8 10\"/>";
         case Icon::kSettings:
-            return "<path d=\"M15.1 12a3.1 3.1 0 1 1-6.2 0a3.1 3.1 0 1 1 6.2 0\"/><path d=\"M12 3.4v2.4\"/><path d=\"M12 18.2v2.4\"/><path d=\"M4.7 7.7l2 1.2\"/><path d=\"M17.3 15.1l2 1.2\"/><path d=\"M4.7 16.3l2-1.2\"/><path d=\"M17.3 8.9l2-1.2\"/>";
+            return "<path d=\"M4 6.5h4.5\"/><path d=\"M12.5 6.5a2 2 0 1 1-4 0a2 2 0 1 1 4 0\"/><path d=\"M12.5 6.5h7.5\"/><path d=\"M4 12h9.5\"/><path d=\"M17.5 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0\"/><path d=\"M17.5 12h2.5\"/><path d=\"M4 17.5h2.5\"/><path d=\"M10.5 17.5a2 2 0 1 1-4 0a2 2 0 1 1 4 0\"/><path d=\"M10.5 17.5h9.5\"/>";
         case Icon::kPause:
             return "<path d=\"M9.6 6.4v11.2\"/><path d=\"M14.4 6.4v11.2\"/>";
         case Icon::kGithub:
