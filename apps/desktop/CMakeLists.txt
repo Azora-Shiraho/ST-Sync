@@ -54,6 +54,8 @@ set(STSYNC_DESKTOP_ENGINE_SOURCES
     src/engine/tavern_summary.hpp
     src/engine/tavern_content.cpp
     src/engine/tavern_summary.cpp
+    src/engine/tavern_config.hpp
+    src/engine/tavern_config.cpp
     src/engine/sync_session.hpp
     src/engine/sync_session.cpp
     src/engine/transaction.hpp

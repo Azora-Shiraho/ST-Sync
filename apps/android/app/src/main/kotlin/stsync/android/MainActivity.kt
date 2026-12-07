@@ -377,6 +377,9 @@ class MainActivity : ComponentActivity() {
                                             },
                                             onBack = { pop(runtimeStack) },
                                         )
+                                        "tavern-config" -> stsync.android.ui.TavernConfigPage(
+                                            onBack = { pop(runtimeStack) },
+                                        )
                                         "tavern-replace" -> stsync.android.ui.EmbeddedSettingsPage(
                                             node = node,
                                             operations = tavernOperations,
@@ -403,6 +406,7 @@ class MainActivity : ComponentActivity() {
                                             termuxProxyStatus = termuxProxyState,
                                             onOpenTermux = { runtimeStack.add("termux") },
                                             onGoHome = { section = "tavern" },
+                                            onOpenTavernConfig = { runtimeStack.add("tavern-config") },
                                             onReplaceTavern = { runtimeStack.add("tavern-replace") },
                                             onOpenUpdateProgress = { taskId ->
                                                 if (taskId.isNotEmpty()) runtimeStack.add(route("tavern-update", taskId))

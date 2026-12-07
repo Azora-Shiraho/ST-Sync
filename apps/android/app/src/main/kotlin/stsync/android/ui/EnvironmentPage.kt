@@ -58,6 +58,7 @@ fun EnvironmentHomePage(
     termuxProxyStatus: TermuxProxyStatus,
     onOpenTermux: () -> Unit,
     onGoHome: () -> Unit,
+    onOpenTavernConfig: () -> Unit,
     onReplaceTavern: () -> Unit,
     onOpenUpdateProgress: (String) -> Unit,
 ) {
@@ -170,6 +171,13 @@ fun EnvironmentHomePage(
                     trailing = if (displaySource.isNotEmpty()) ({
                         Text(displaySource, style = MaterialTheme.typography.labelMedium, color = palette.textSecondary)
                     }) else null,
+                )
+                RowDivider()
+                ListRow(
+                    title = "酒馆配置（config.yaml）",
+                    subtitle = "端口、插件扩展与性能选项",
+                    onClick = onOpenTavernConfig,
+                    trailing = { TrailingChevron() },
                 )
                 RowDivider()
                 ListRow(

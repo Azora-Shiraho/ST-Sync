@@ -1,17 +1,24 @@
 #include "pages/install_page.hpp"
 
+#include <QAbstractButton>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
+#include <QEnterEvent>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontMetricsF>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPlainTextEdit>
+#include <QSpinBox>
+#include <QStackedWidget>
 #include <QStandardPaths>
 #include <QStringList>
 #include <QThread>
@@ -190,15 +197,159 @@ ActiveInstanceInfo inspect_active_instance(const Profile& profile) {
     return info;
 }
 
+QWidget* configSettingRow(const QString& title, const QString& caption, QWidget* control, QWidget* parent) {
+    const Theme& theme = Theme::instance();
+    auto* row = new QWidget(parent);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, theme.scaled(2.0), 0, theme.scaled(2.0));
+    layout->setSpacing(theme.scaled(theme.tokens().spaceMd));
+
+    auto* left = new QVBoxLayout();
+    left->setContentsMargins(0, 0, 0, 0);
+    left->setSpacing(theme.scaled(2.0));
+    left->addWidget(new Label(title, TextRole::kBody, row));
+    if (!caption.isEmpty()) {
+        auto* cap = new Label(caption, TextRole::kCaption, row);
+        cap->setWordWrap(true);
+        left->addWidget(cap);
+    }
+    layout->addLayout(left, 1);
+    control->setParent(row);
+    layout->addWidget(control, 0, Qt::AlignVCenter);
+    return row;
+}
+
+class ManageEntryRow final : public QAbstractButton {
+public:
+    ManageEntryRow(Icon icon, const QString& title, const QString& caption, QWidget* parent = nullptr)
+        : QAbstractButton(parent), m_icon(icon), m_caption(caption) {
+        setText(title);
+        setAccessibleName(title);
+        setAccessibleDescription(caption);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover, true);
+        setFocusPolicy(Qt::StrongFocus);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        updateMetrics();
+        connect(&Theme::instance(), &Theme::changed, this, [this] {
+            updateMetrics();
+            update();
+        });
+    }
+
+protected:
+    void enterEvent(QEnterEvent* event) override {
+        m_hovered = true;
+        update();
+        QAbstractButton::enterEvent(event);
+    }
+    void leaveEvent(QEvent* event) override {
+        m_hovered = false;
+        update();
+        QAbstractButton::leaveEvent(event);
+    }
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
+        const double radius = theme.scaled(12.0);
+        const bool isDark = theme.isDark();
+
+        QColor bg = t.surface;
+        if (isDown()) {
+            bg = t.pressed;
+        } else if (m_hovered) {
+            bg = t.neutralSoft;
+        }
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(bg);
+        painter.drawRoundedRect(r, radius, radius);
+
+        QPen borderPen(hasFocus() ? t.focus : (m_hovered ? t.borderStrong : t.border));
+        borderPen.setWidthF(hasFocus() ? t.focusRingWidth : 1.0);
+        painter.setPen(borderPen);
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(r, radius, radius);
+
+        const double padX = theme.scaled(16.0);
+        const double badgeSize = theme.scaled(36.0);
+        const QRectF badgeRect(r.left() + padX, r.center().y() - badgeSize / 2.0, badgeSize, badgeSize);
+        QColor badgeBg = t.accent;
+        badgeBg.setAlphaF(m_hovered ? (isDark ? 0.22f : 0.14f) : (isDark ? 0.14f : 0.08f));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(badgeBg);
+        painter.drawRoundedRect(badgeRect, theme.scaled(9.0), theme.scaled(9.0));
+
+        paintAnimatedIcon(painter, m_icon, badgeRect.center(), theme.scaled(18.0), t.accent,
+                          m_hovered ? 1.0 : 0.0, isDown() ? 1.0 : 0.0, theme.reduceMotion(), 0.0);
+
+        const double rightIconSize = theme.scaled(15.0);
+        const QPointF rightCenter(r.right() - padX - rightIconSize / 2.0, r.center().y());
+        paintAnimatedIcon(painter, Icon::kChevronRight, rightCenter, rightIconSize,
+                          m_hovered ? t.accent : t.textSecondary,
+                          m_hovered ? 1.0 : 0.0, 0.0, theme.reduceMotion(), 0.0);
+
+        const double textLeft = badgeRect.right() + theme.scaled(14.0);
+        const double textRight = rightCenter.x() - rightIconSize / 2.0 - theme.scaled(10.0);
+        const double textW = std::max(0.0, textRight - textLeft);
+
+        QFont titleFont = theme.fontBody();
+        titleFont.setWeight(QFont::DemiBold);
+        const QFont subFont = theme.fontCaption();
+        const QFontMetricsF titleFm(titleFont);
+        const QFontMetricsF subFm(subFont);
+        const double lineGap = theme.scaled(2.0);
+        const double totalH = titleFm.height() + lineGap + subFm.height();
+        const double textTop = r.center().y() - totalH / 2.0;
+
+        painter.setFont(titleFont);
+        painter.setPen(t.textPrimary);
+        painter.drawText(QRectF(textLeft, textTop, textW, titleFm.height()),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         titleFm.elidedText(text(), Qt::ElideRight, textW));
+
+        painter.setFont(subFont);
+        painter.setPen(t.textSecondary);
+        painter.drawText(QRectF(textLeft, textTop + titleFm.height() + lineGap, textW, subFm.height()),
+                         Qt::AlignLeft | Qt::AlignVCenter,
+                         subFm.elidedText(m_caption, Qt::ElideRight, textW));
+    }
+
+private:
+    void updateMetrics() {
+        const Theme& theme = Theme::instance();
+        QFont titleFont = theme.fontBody();
+        titleFont.setWeight(QFont::DemiBold);
+        const QFontMetricsF titleFm(titleFont);
+        const QFontMetricsF subFm(theme.fontCaption());
+        const int h = std::max(theme.scaled(64.0),
+                               static_cast<int>(titleFm.height() + subFm.height()) + theme.scaled(24.0));
+        setFixedHeight(h);
+        updateGeometry();
+    }
+
+    Icon m_icon;
+    QString m_caption;
+    bool m_hovered = false;
+};
+
 }  // namespace
 
 InstallPage::InstallPage(QWidget* parent) : Page(parent) {
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
-    auto* body = new PageBody(this);
+
+    m_stack = new QStackedWidget(this);
+    outer->addWidget(m_stack, 1);
+
+    auto* body = new PageBody(m_stack);
     body->setContentMaxWidth(760);
-    outer->addWidget(body);
+    m_rootView = body;
+    m_stack->addWidget(m_rootView);
     QWidget* container = body->widget();
     QVBoxLayout* content = body->content();
 
@@ -230,9 +381,11 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
         m_steps.append(entry);
     }
 
+    buildConfigEntryCard(container, content);
     buildLockedCard(container, content);
     buildReconfigureCard(container, content);
     buildRuntimeCard(container, content);
+    buildConfigSubpage();
 
     m_blockers = new Label(QString(), TextRole::kDanger, container);
     m_blockers->setWordWrap(true);
@@ -433,6 +586,351 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     body->addWidget(actions);
 
     content->insertWidget(qMax(0, content->count() - 1), card);
+}
+
+void InstallPage::buildConfigEntryCard(QWidget* container, QVBoxLayout* content) {
+    auto* entry = new ManageEntryRow(
+        Icon::kSettings,
+        QStringLiteral("酒馆配置（config.yaml）"),
+        QStringLiteral("可视化调整插件、端口、访问安全、性能与自动备份，支持编辑原始 YAML"),
+        container);
+    entry->setObjectName(QStringLiteral("manageTavernConfigEntry"));
+    connect(entry, &QAbstractButton::clicked, this, &InstallPage::openConfigSubpage);
+    m_configEntryCard = entry;
+    content->insertWidget(qMax(0, content->count() - 1), entry);
+}
+
+void InstallPage::buildConfigSubpage() {
+    const Theme& theme = Theme::instance();
+    const ThemeTokens& t = theme.tokens();
+
+    auto* body = new PageBody(m_stack);
+    body->setObjectName(QStringLiteral("manageTavernConfigSubpage"));
+    body->setContentMaxWidth(760);
+    m_configView = body;
+    QWidget* container = body->widget();
+    QVBoxLayout* content = body->content();
+
+    // Clickable breadcrumb header: "管理  ›  酒馆配置"
+    auto* breadcrumb = new QWidget(container);
+    auto* bcLayout = new QHBoxLayout(breadcrumb);
+    bcLayout->setContentsMargins(0, 0, 0, theme.scaled(t.spaceXs));
+    bcLayout->setSpacing(theme.scaled(6.0));
+    auto* backBtn = new Button(QStringLiteral("管理"), breadcrumb);
+    backBtn->setVariant(Button::Variant::kGhost);
+    backBtn->setIcon(Icon::kChevronLeft);
+    backBtn->setCompact(true);
+    backBtn->setTooltipAndName(QStringLiteral("返回管理页"));
+    connect(backBtn, &QAbstractButton::clicked, this, &InstallPage::showRootView);
+    bcLayout->addWidget(backBtn, 0, Qt::AlignVCenter);
+    bcLayout->addWidget(new Label(QStringLiteral("›"), TextRole::kSecondary, breadcrumb), 0, Qt::AlignVCenter);
+    bcLayout->addWidget(new Label(QStringLiteral("酒馆配置"), TextRole::kSection, breadcrumb), 0, Qt::AlignVCenter);
+    bcLayout->addStretch(1);
+    content->insertWidget(qMax(0, content->count() - 1), breadcrumb);
+
+    // Inline restart banner shown after saving while SillyTavern is running.
+    auto* banner = new Card(container);
+    banner->setObjectName(QStringLiteral("configRestartBanner"));
+    auto* bannerRow = new QHBoxLayout();
+    bannerRow->setContentsMargins(0, 0, 0, 0);
+    bannerRow->setSpacing(theme.scaled(t.spaceSm));
+    auto* bannerText = new Label(
+        QStringLiteral("配置已保存（已自动保留 config.yaml.bak），酒馆正在运行，重启后生效。"),
+        TextRole::kBody, banner);
+    bannerText->setWordWrap(true);
+    bannerRow->addWidget(bannerText, 1);
+    m_cfgRestartButton = new Button(QStringLiteral("重启酒馆以生效"), banner);
+    m_cfgRestartButton->setVariant(Button::Variant::kPrimary);
+    m_cfgRestartButton->setIcon(Icon::kRefresh);
+    m_cfgRestartButton->setCompact(true);
+    connect(m_cfgRestartButton, &QAbstractButton::clicked, this, &InstallPage::triggerRestartAfterConfig);
+    bannerRow->addWidget(m_cfgRestartButton, 0, Qt::AlignVCenter);
+    banner->body()->addLayout(bannerRow);
+    banner->hide();
+    m_cfgRestartBanner = banner;
+    content->insertWidget(qMax(0, content->count() - 1), banner);
+
+    // 1. 插件与扩展
+    auto* extCard = new Card(container);
+    auto* extBody = extCard->body();
+    extBody->addWidget(new SectionHeader(QStringLiteral("插件与扩展"), QString(), nullptr, extCard));
+    m_cfgEnableExtensions = new Switch(extCard);
+    extBody->addWidget(configSettingRow(QStringLiteral("启用扩展支持"),
+                                        QStringLiteral("enableExtensions"), m_cfgEnableExtensions, extCard));
+    m_cfgEnableServerPlugins = new Switch(extCard);
+    extBody->addWidget(configSettingRow(QStringLiteral("启用服务端插件"),
+                                        QStringLiteral("enableServerPlugins"), m_cfgEnableServerPlugins, extCard));
+    m_cfgEnableServerPluginsAutoUpdate = new Switch(extCard);
+    extBody->addWidget(configSettingRow(QStringLiteral("服务端插件自动更新"),
+                                        QStringLiteral("enableServerPluginsAutoUpdate"),
+                                        m_cfgEnableServerPluginsAutoUpdate, extCard));
+    content->insertWidget(qMax(0, content->count() - 1), extCard);
+
+    // 2. 访问与安全（本机运行项）
+    auto* secCard = new Card(container);
+    auto* secBody = secCard->body();
+    secBody->addWidget(new SectionHeader(
+        QStringLiteral("访问与安全"),
+        QStringLiteral("本机运行项，双向同步时不会互相覆盖"),
+        nullptr, secCard));
+    m_cfgPort = new QSpinBox(secCard);
+    m_cfgPort->setRange(1, 65535);
+    m_cfgPort->setValue(8000);
+    m_cfgPort->setFixedWidth(theme.scaled(120.0));
+    secBody->addWidget(configSettingRow(QStringLiteral("服务端口"),
+                                        QStringLiteral("port"), m_cfgPort, secCard));
+    m_cfgListen = new Switch(secCard);
+    secBody->addWidget(configSettingRow(QStringLiteral("允许局域网访问"),
+                                        QStringLiteral("listen"), m_cfgListen, secCard));
+    m_cfgWhitelistMode = new Switch(secCard);
+    secBody->addWidget(configSettingRow(QStringLiteral("启用 IP 白名单"),
+                                        QStringLiteral("whitelistMode"), m_cfgWhitelistMode, secCard));
+    m_cfgBasicAuthMode = new Switch(secCard);
+    secBody->addWidget(configSettingRow(QStringLiteral("启用基础登录认证"),
+                                        QStringLiteral("basicAuthMode"), m_cfgBasicAuthMode, secCard));
+    m_cfgEnableUserAccounts = new Switch(secCard);
+    secBody->addWidget(configSettingRow(QStringLiteral("启用多用户账号"),
+                                        QStringLiteral("enableUserAccounts"), m_cfgEnableUserAccounts, secCard));
+    content->insertWidget(qMax(0, content->count() - 1), secCard);
+
+    // 3. 性能与备份
+    auto* perfCard = new Card(container);
+    auto* perfBody = perfCard->body();
+    perfBody->addWidget(new SectionHeader(QStringLiteral("性能与备份"), QString(), nullptr, perfCard));
+    m_cfgLazyLoadCharacters = new Switch(perfCard);
+    perfBody->addWidget(configSettingRow(QStringLiteral("角色卡懒加载"),
+                                         QStringLiteral("performance.lazyLoadCharacters"),
+                                         m_cfgLazyLoadCharacters, perfCard));
+    m_cfgThumbnailsEnabled = new Switch(perfCard);
+    perfBody->addWidget(configSettingRow(QStringLiteral("启用缩略图缓存"),
+                                         QStringLiteral("thumbnails.enabled"),
+                                         m_cfgThumbnailsEnabled, perfCard));
+    m_cfgNumberOfBackups = new QSpinBox(perfCard);
+    m_cfgNumberOfBackups->setRange(1, 1000);
+    m_cfgNumberOfBackups->setValue(50);
+    m_cfgNumberOfBackups->setFixedWidth(theme.scaled(120.0));
+    perfBody->addWidget(configSettingRow(QStringLiteral("自动备份保留份数"),
+                                         QStringLiteral("backups.common.numberOfBackups"),
+                                         m_cfgNumberOfBackups, perfCard));
+
+    perfBody->addWidget(new Divider(perfCard));
+    auto* actionBar = new QHBoxLayout();
+    actionBar->setContentsMargins(0, 0, 0, 0);
+    actionBar->setSpacing(theme.scaled(t.spaceSm));
+    m_cfgSaveButton = new Button(QStringLiteral("保存配置"), perfCard);
+    m_cfgSaveButton->setVariant(Button::Variant::kPrimary);
+    m_cfgSaveButton->setIcon(Icon::kCheck);
+    connect(m_cfgSaveButton, &QAbstractButton::clicked, this, &InstallPage::saveVisualConfig);
+    actionBar->addWidget(m_cfgSaveButton);
+
+    auto* reloadBtn = new Button(QStringLiteral("重新加载"), perfCard);
+    reloadBtn->setVariant(Button::Variant::kSecondary);
+    reloadBtn->setIcon(Icon::kRefresh);
+    connect(reloadBtn, &QAbstractButton::clicked, this, [this] {
+        loadConfigIntoUi();
+        ToastHost::show(this, QStringLiteral("已重新读取 config.yaml"), QString(), ToastTone::kInfo);
+    });
+    actionBar->addWidget(reloadBtn);
+    actionBar->addStretch(1);
+    perfBody->addLayout(actionBar);
+    content->insertWidget(qMax(0, content->count() - 1), perfCard);
+
+    // 4. Collapsible raw config.yaml editor
+    auto* rawCard = new Card(container);
+    auto* rawBody = rawCard->body();
+    auto* rawToggle = new Button(QStringLiteral("高级：查看 / 编辑原始 config.yaml"), rawCard);
+    rawToggle->setVariant(Button::Variant::kGhost);
+    rawToggle->setIcon(Icon::kChevronDown);
+    rawToggle->setCompact(true);
+    rawToggle->setCheckable(true);
+    rawBody->addWidget(rawToggle, 0, Qt::AlignLeft);
+
+    auto* rawBox = new QWidget(rawCard);
+    rawBox->hide();
+    auto* rawBoxLayout = new QVBoxLayout(rawBox);
+    rawBoxLayout->setContentsMargins(0, theme.scaled(t.spaceXs), 0, 0);
+    rawBoxLayout->setSpacing(theme.scaled(t.spaceSm));
+    m_configPathLabel = new Label(QString(), TextRole::kCaption, rawBox);
+    m_configPathLabel->setSelectable(true);
+    m_configPathLabel->setWordWrap(true);
+    rawBoxLayout->addWidget(m_configPathLabel);
+
+    m_cfgRawEdit = new QPlainTextEdit(rawBox);
+    m_cfgRawEdit->setFont(theme.fontMono());
+    m_cfgRawEdit->setMinimumHeight(theme.scaled(220.0));
+    m_cfgRawEdit->setPlaceholderText(QStringLiteral("# config.yaml"));
+    rawBoxLayout->addWidget(m_cfgRawEdit);
+
+    m_cfgSaveRawButton = new Button(QStringLiteral("保存原始 YAML"), rawBox);
+    m_cfgSaveRawButton->setVariant(Button::Variant::kSecondary);
+    m_cfgSaveRawButton->setIcon(Icon::kCheck);
+    connect(m_cfgSaveRawButton, &QAbstractButton::clicked, this, &InstallPage::saveRawConfig);
+    rawBoxLayout->addWidget(m_cfgSaveRawButton, 0, Qt::AlignLeft);
+
+    connect(rawToggle, &QAbstractButton::toggled, this, [rawToggle, rawBox](bool checked) {
+        rawBox->setVisible(checked);
+        rawToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
+    });
+    rawBody->addWidget(rawBox);
+    content->insertWidget(qMax(0, content->count() - 1), rawCard);
+
+    m_stack->addWidget(m_configView);
+}
+
+std::filesystem::path InstallPage::activeConfigYamlPath() const {
+    const ActiveInstanceInfo info = inspect_active_instance(m_profile);
+    if (!info.valid || info.instanceDir.isEmpty()) {
+        return {};
+    }
+    const std::filesystem::path instConfig =
+        path_from_utf8(utf8_from_text(QDir(info.instanceDir).filePath(QStringLiteral("config.yaml"))));
+    std::error_code ec;
+    if (std::filesystem::exists(instConfig, ec) && !ec) {
+        return instConfig;
+    }
+    const TavernInstance* active = m_profile.active_instance();
+    if (active != nullptr && !active->data_relative_path.empty()) {
+        const std::filesystem::path dataConfig = path_from_utf8(resolve_relative(
+            resolve_relative(m_profile.data_space_root, active->data_relative_path), "config.yaml"));
+        ec.clear();
+        if (std::filesystem::exists(dataConfig, ec) && !ec) {
+            return dataConfig;
+        }
+    }
+    return instConfig;
+}
+
+void InstallPage::openConfigSubpage() {
+    loadConfigIntoUi();
+    if (m_cfgRestartBanner != nullptr) {
+        m_cfgRestartBanner->hide();
+    }
+    if (m_stack != nullptr && m_configView != nullptr) {
+        m_stack->setCurrentWidget(m_configView);
+    }
+}
+
+void InstallPage::showRootView() {
+    if (m_stack != nullptr && m_rootView != nullptr) {
+        m_stack->setCurrentWidget(m_rootView);
+    }
+}
+
+void InstallPage::loadConfigIntoUi() {
+    const std::filesystem::path path = activeConfigYamlPath();
+    if (m_configPathLabel != nullptr) {
+        m_configPathLabel->setText(
+            path.empty() ? QStringLiteral("尚未定位到 config.yaml")
+                         : QDir::toNativeSeparators(text_from_utf8(path_to_utf8(path))));
+    }
+    const TavernConfigLoadResult loaded = load_tavern_config(path);
+    if (!loaded.ok) {
+        ToastHost::show(this, QStringLiteral("读取配置失败"),
+                        text_from_utf8(loaded.error), ToastTone::kWarning);
+        return;
+    }
+    m_cfgBaseline = loaded.values;
+    if (m_cfgEnableExtensions != nullptr) m_cfgEnableExtensions->setChecked(loaded.values.enable_extensions);
+    if (m_cfgEnableServerPlugins != nullptr) m_cfgEnableServerPlugins->setChecked(loaded.values.enable_server_plugins);
+    if (m_cfgEnableServerPluginsAutoUpdate != nullptr) {
+        m_cfgEnableServerPluginsAutoUpdate->setChecked(loaded.values.enable_server_plugins_auto_update);
+    }
+    if (m_cfgPort != nullptr) m_cfgPort->setValue(loaded.values.port);
+    if (m_cfgListen != nullptr) m_cfgListen->setChecked(loaded.values.listen);
+    if (m_cfgWhitelistMode != nullptr) m_cfgWhitelistMode->setChecked(loaded.values.whitelist_mode);
+    if (m_cfgBasicAuthMode != nullptr) m_cfgBasicAuthMode->setChecked(loaded.values.basic_auth_mode);
+    if (m_cfgEnableUserAccounts != nullptr) m_cfgEnableUserAccounts->setChecked(loaded.values.enable_user_accounts);
+    if (m_cfgLazyLoadCharacters != nullptr) m_cfgLazyLoadCharacters->setChecked(loaded.values.lazy_load_characters);
+    if (m_cfgThumbnailsEnabled != nullptr) m_cfgThumbnailsEnabled->setChecked(loaded.values.thumbnails_enabled);
+    if (m_cfgNumberOfBackups != nullptr) m_cfgNumberOfBackups->setValue(loaded.values.number_of_backups);
+    if (m_cfgRawEdit != nullptr) m_cfgRawEdit->setPlainText(text_from_utf8(loaded.raw_text));
+}
+
+void InstallPage::saveVisualConfig() {
+    const std::filesystem::path path = activeConfigYamlPath();
+    if (path.empty()) {
+        ToastHost::show(this, QStringLiteral("无法保存"),
+                        QStringLiteral("未检测到活动酒馆目录。"), ToastTone::kWarning);
+        return;
+    }
+    TavernConfigValues updated;
+    updated.enable_extensions = m_cfgEnableExtensions->isChecked();
+    updated.enable_server_plugins = m_cfgEnableServerPlugins->isChecked();
+    updated.enable_server_plugins_auto_update = m_cfgEnableServerPluginsAutoUpdate->isChecked();
+    updated.port = m_cfgPort->value();
+    updated.listen = m_cfgListen->isChecked();
+    updated.whitelist_mode = m_cfgWhitelistMode->isChecked();
+    updated.basic_auth_mode = m_cfgBasicAuthMode->isChecked();
+    updated.enable_user_accounts = m_cfgEnableUserAccounts->isChecked();
+    updated.lazy_load_characters = m_cfgLazyLoadCharacters->isChecked();
+    updated.thumbnails_enabled = m_cfgThumbnailsEnabled->isChecked();
+    updated.number_of_backups = m_cfgNumberOfBackups->value();
+
+    std::string err;
+    if (!save_tavern_config(path, m_cfgBaseline, updated, &err)) {
+        ToastHost::show(this, QStringLiteral("保存配置失败"),
+                        text_from_utf8(err), ToastTone::kDanger);
+        return;
+    }
+    loadConfigIntoUi();
+    const bool runningNow = m_runner != nullptr && m_runner->status().process_live;
+    if (m_cfgRestartBanner != nullptr) {
+        m_cfgRestartBanner->setVisible(runningNow);
+    }
+    ToastHost::show(this, QStringLiteral("酒馆配置已保存"),
+                    runningNow ? QStringLiteral("已自动备份 config.yaml.bak，重启酒馆后生效。")
+                               : QStringLiteral("已自动备份 config.yaml.bak。"),
+                    ToastTone::kSuccess);
+}
+
+void InstallPage::saveRawConfig() {
+    const std::filesystem::path path = activeConfigYamlPath();
+    if (path.empty() || m_cfgRawEdit == nullptr) {
+        ToastHost::show(this, QStringLiteral("无法保存"),
+                        QStringLiteral("未检测到活动酒馆目录。"), ToastTone::kWarning);
+        return;
+    }
+    std::string err;
+    if (!save_tavern_config_raw(path, utf8_from_text(m_cfgRawEdit->toPlainText()), &err)) {
+        ToastHost::show(this, QStringLiteral("原始 YAML 保存失败"),
+                        text_from_utf8(err), ToastTone::kDanger);
+        return;
+    }
+    loadConfigIntoUi();
+    const bool runningNow = m_runner != nullptr && m_runner->status().process_live;
+    if (m_cfgRestartBanner != nullptr) {
+        m_cfgRestartBanner->setVisible(runningNow);
+    }
+    ToastHost::show(this, QStringLiteral("原始 config.yaml 已保存"),
+                    runningNow ? QStringLiteral("已自动备份 config.yaml.bak，重启酒馆后生效。")
+                               : QStringLiteral("已自动备份 config.yaml.bak。"),
+                    ToastTone::kSuccess);
+}
+
+void InstallPage::triggerRestartAfterConfig() {
+    if (m_runner == nullptr) return;
+    if (!m_runner->status().process_live) {
+        m_runner->request_start(false);
+        if (m_cfgRestartBanner != nullptr) m_cfgRestartBanner->hide();
+        ToastHost::show(this, QStringLiteral("正在启动酒馆"), QString(), ToastTone::kInfo);
+        return;
+    }
+    m_restartingAfterConfig = true;
+    if (m_cfgRestartButton != nullptr) {
+        m_cfgRestartButton->setEnabled(false);
+        m_cfgRestartButton->setSpinning(true);
+        m_cfgRestartButton->setText(QStringLiteral("正在重启…"));
+    }
+    if (!m_runner->request_stop(false)) {
+        m_restartingAfterConfig = false;
+        if (m_cfgRestartButton != nullptr) {
+            m_cfgRestartButton->setEnabled(true);
+            m_cfgRestartButton->setSpinning(false);
+            m_cfgRestartButton->setText(QStringLiteral("重启酒馆以生效"));
+        }
+        ToastHost::show(this, QStringLiteral("无法重启酒馆"),
+                        QStringLiteral("请先在主页手动停止后再启动。"), ToastTone::kWarning);
+    }
 }
 
 void InstallPage::buildReconfigureCard(QWidget* container, QVBoxLayout* content) {
@@ -812,6 +1310,21 @@ void InstallPage::setRunner(TavernRunner* runner) {
     m_runner = runner;
     if (m_runner) {
         connect(m_runner, &TavernRunner::state_changed, this, [this](const TavernStatus& status) {
+            if (m_restartingAfterConfig && !status.process_live && !m_runner->stop_pending() && !m_closing) {
+                m_restartingAfterConfig = false;
+                if (m_cfgRestartButton != nullptr) {
+                    m_cfgRestartButton->setEnabled(true);
+                    m_cfgRestartButton->setSpinning(false);
+                    m_cfgRestartButton->setText(QStringLiteral("重启酒馆以生效"));
+                }
+                if (m_cfgRestartBanner != nullptr) {
+                    m_cfgRestartBanner->hide();
+                }
+                m_runner->request_start(false);
+                ToastHost::show(this, QStringLiteral("正在重新启动酒馆"),
+                                QStringLiteral("新配置将在启动完成后生效。"), ToastTone::kInfo);
+                return;
+            }
             if (!m_waitingForStop || status.process_live || m_runner->stop_pending() || m_closing) return;
             const auto request = *m_waitingForStop;
             const QString root = m_waitingRoot;
@@ -1573,6 +2086,12 @@ void InstallPage::refresh() {
 
     m_lockedCard->setVisible(locked);
     m_reconfigureCard->setVisible(!locked);
+    if (m_configEntryCard != nullptr) {
+        m_configEntryCard->setVisible(hasActive && !m_running);
+    }
+    if (!hasActive && m_stack != nullptr && m_rootView != nullptr && m_stack->currentWidget() == m_configView) {
+        m_stack->setCurrentWidget(m_rootView);
+    }
 
     if (locked) {
         const ActiveInstanceInfo info = inspect_active_instance(m_profile);

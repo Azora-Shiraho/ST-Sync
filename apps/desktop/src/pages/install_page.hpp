@@ -8,13 +8,17 @@
 #include "engine/archive_package.hpp"
 #include "engine/install_plan.hpp"
 #include "engine/profile.hpp"
+#include "engine/tavern_config.hpp"
 #include "pages/page.hpp"
 #include "runtime/task_controller.hpp"
 
 class QComboBox;
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QProgressBar;
+class QSpinBox;
+class QStackedWidget;
 
 namespace stsync::desktop {
 
@@ -88,6 +92,15 @@ private:
     void buildRuntimeCard(QWidget* container, QVBoxLayout* content);
     void refreshRuntimeTools();
     void buildLockedCard(QWidget* container, QVBoxLayout* content);
+    void buildConfigEntryCard(QWidget* container, QVBoxLayout* content);
+    void buildConfigSubpage();
+    void openConfigSubpage();
+    void showRootView();
+    std::filesystem::path activeConfigYamlPath() const;
+    void loadConfigIntoUi();
+    void saveVisualConfig();
+    void saveRawConfig();
+    void triggerRestartAfterConfig();
     void buildReconfigureCard(QWidget* container, QVBoxLayout* content);
     void chooseFolder();
     void chooseArchiveFile();
@@ -111,6 +124,32 @@ private:
     int index_for_stage_id(const QString& stage_id) const;
     void updateSourceVisibility();
     QString restoreServiceAfterMaintenance(bool updateSucceeded);
+
+    QStackedWidget* m_stack = nullptr;
+    QWidget* m_rootView = nullptr;
+    QWidget* m_configView = nullptr;
+    QWidget* m_configEntryCard = nullptr;
+
+    // 管理 › 酒馆配置 (config.yaml) editor widgets
+    Label* m_configPathLabel = nullptr;
+    Switch* m_cfgEnableExtensions = nullptr;
+    Switch* m_cfgEnableServerPlugins = nullptr;
+    Switch* m_cfgEnableServerPluginsAutoUpdate = nullptr;
+    QSpinBox* m_cfgPort = nullptr;
+    Switch* m_cfgListen = nullptr;
+    Switch* m_cfgWhitelistMode = nullptr;
+    Switch* m_cfgBasicAuthMode = nullptr;
+    Switch* m_cfgEnableUserAccounts = nullptr;
+    Switch* m_cfgLazyLoadCharacters = nullptr;
+    Switch* m_cfgThumbnailsEnabled = nullptr;
+    QSpinBox* m_cfgNumberOfBackups = nullptr;
+    QPlainTextEdit* m_cfgRawEdit = nullptr;
+    Button* m_cfgSaveButton = nullptr;
+    Button* m_cfgSaveRawButton = nullptr;
+    QWidget* m_cfgRestartBanner = nullptr;
+    Button* m_cfgRestartButton = nullptr;
+    TavernConfigValues m_cfgBaseline{};
+    bool m_restartingAfterConfig = false;
 
     QWidget* m_lockedCard = nullptr;
     Label* m_lockedTitle = nullptr;
