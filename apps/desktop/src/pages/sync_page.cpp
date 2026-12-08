@@ -1042,9 +1042,24 @@ QWidget* SyncPage::buildHomeView() {
     layout->insertWidget(qMax(0, layout->count() - 1), deviceCard);
 
     // Paired devices card directly below the top Hero card.
+    m_pairedDevicesToggle = new Button(QStringLiteral("管理已配对设备"), home);
+    m_pairedDevicesToggle->setVariant(Button::Variant::kGhost);
+    m_pairedDevicesToggle->setIcon(Icon::kChevronDown);
+    m_pairedDevicesToggle->setCompact(true);
+    m_pairedDevicesToggle->setCheckable(true);
+    m_pairedDevicesToggle->hide();
+    layout->insertWidget(qMax(0, layout->count() - 1), m_pairedDevicesToggle, 0, Qt::AlignLeft);
+
     auto* pairedDevicesCard = new Card(home);
     pairedDevicesCard->setObjectName(QStringLiteral("pairedDevicesCard"));
+    pairedDevicesCard->hide();
     m_pairedDevicesCard = pairedDevicesCard;
+    connect(m_pairedDevicesToggle, &QAbstractButton::toggled, this, [this](bool checked) {
+        if (m_pairedDevicesCard != nullptr) m_pairedDevicesCard->setVisible(checked);
+        if (m_pairedDevicesToggle != nullptr) {
+            m_pairedDevicesToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
+        }
+    });
     auto* pdBody = pairedDevicesCard->body();
     pdBody->addWidget(new SectionHeader(QStringLiteral("已配对设备"), QString(), nullptr, pairedDevicesCard));
     auto* pdList = new QWidget(pairedDevicesCard);
@@ -1229,12 +1244,21 @@ void SyncPage::refreshPairedDevices() {
     const QVector<PairedDeviceEntry> devices =
         m_connections != nullptr ? m_connections->pairedDevices() : QVector<PairedDeviceEntry>{};
     if (devices.isEmpty()) {
-        auto* emptyLbl = new Label(
-            QStringLiteral("暂无已配对设备，点击上方「连接手机」完成局域网配对。"),
-            TextRole::kSecondary, m_pairedDevicesCard);
-        emptyLbl->setWordWrap(true);
-        m_pairedDevicesLayout->addWidget(emptyLbl);
+        if (m_pairedDevicesToggle != nullptr) {
+            m_pairedDevicesToggle->setChecked(false);
+            m_pairedDevicesToggle->hide();
+        }
+        if (m_pairedDevicesCard != nullptr) {
+            m_pairedDevicesCard->hide();
+        }
         return;
+    }
+    if (m_pairedDevicesToggle != nullptr) {
+        m_pairedDevicesToggle->setText(QStringLiteral("管理已配对设备（%1）").arg(devices.size()));
+        m_pairedDevicesToggle->show();
+        if (m_pairedDevicesCard != nullptr) {
+            m_pairedDevicesCard->setVisible(m_pairedDevicesToggle->isChecked());
+        }
     }
 
     const Theme& theme = Theme::instance();
@@ -1287,13 +1311,15 @@ void SyncPage::refreshPairedDevices() {
         });
         rowLayout->addWidget(renameBtn, 0, Qt::AlignVCenter);
 
-        auto* transferBtn = new Button(QStringLiteral("传收文件"), row);
-        transferBtn->setVariant(Button::Variant::kGhost);
-        transferBtn->setCompact(true);
-        connect(transferBtn, &QAbstractButton::clicked, this, [this, peerId = dev.peerId] {
-            if (m_connections != nullptr) m_connections->openFileTransferForPeer(peerId);
-        });
-        rowLayout->addWidget(transferBtn, 0, Qt::AlignVCenter);
+        if (dev.connected) {
+            auto* transferBtn = new Button(QStringLiteral("传收文件"), row);
+            transferBtn->setVariant(Button::Variant::kGhost);
+            transferBtn->setCompact(true);
+            connect(transferBtn, &QAbstractButton::clicked, this, [this, peerId = dev.peerId] {
+                if (m_connections != nullptr) m_connections->openFileTransferForPeer(peerId);
+            });
+            rowLayout->addWidget(transferBtn, 0, Qt::AlignVCenter);
+        }
 
         auto* removeBtn = new Button(QString(), row);
         removeBtn->setVariant(Button::Variant::kGhost);

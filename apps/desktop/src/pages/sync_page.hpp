@@ -233,6 +233,7 @@ private:
     Button* m_legacyEntry = nullptr;
     Label* m_homeDeviceLabel = nullptr;
     QWidget* m_homeDeviceCard = nullptr;
+    Button* m_pairedDevicesToggle = nullptr;
     QWidget* m_pairedDevicesCard = nullptr;
     QVBoxLayout* m_pairedDevicesLayout = nullptr;
     QWidget* m_offlinePairedSyncPreview = nullptr;

@@ -89,6 +89,7 @@ fun DevicePage(
     val scope = rememberCoroutineScope()
     var syncRequestBusy by remember { mutableStateOf(false) }
     var syncRequestFeedback by remember { mutableStateOf("") }
+    var pairedExpanded by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     var phoneHasTavern by remember { mutableStateOf(false) }
@@ -313,15 +314,26 @@ fun DevicePage(
             }
         }
 
+        // In the "连接电脑" modal sheet (onClose != null), keep the view focused on connecting
+        // without showing offline paired devices. On the main Sync tab, collapse them behind a
+        // quiet "管理已配对设备" toggle so offline devices are never mistaken for live peers.
         val otherPeers = if (connected) status.peers.filter { it != status.connectedPeer } else status.peers
-        if (!connected || otherPeers.isNotEmpty()) {
-            SectionHeader(if (connected) "其他已配对设备（断开当前后可切换）" else "已配对设备")
+        if (onClose == null && otherPeers.isNotEmpty()) {
             ListGroup {
-                if (otherPeers.isEmpty()) {
-                    EmptyState("暂无已配对设备")
-                } else {
-                    otherPeers.forEachIndexed { index, peer ->
-                        if (index > 0) RowDivider()
+                ListRow(
+                    title = "管理已配对设备（${otherPeers.size}）",
+                    onClick = { pairedExpanded = !pairedExpanded },
+                    trailing = {
+                        SharedIcon(
+                            id = if (pairedExpanded) SharedIconId.ChevronUp else SharedIconId.ChevronDown,
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                )
+                if (pairedExpanded) {
+                    otherPeers.forEach { peer ->
+                        RowDivider()
                         ListRow(
                             title = node.peerName(peer),
                             subtitle = node.lastSeen(peer),
