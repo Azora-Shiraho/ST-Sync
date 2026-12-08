@@ -169,8 +169,18 @@ class InstanceBootstrapReceiver internal constructor(
             if (!authority.current(token)) return@postLifecycle
             interrupt("interrupted", "连接已变更，请核对原作业后继续")
             link = transport; connection = token
-            if (!active && state.value.phase in setOf("failed", "interrupted", "cancelled")) {
-                state.value = State(available = enabled() && link != null && authority.available(connection))
+            val isAvailable = enabled() && link != null && authority.available(connection)
+            val cur = state.value
+            if (!active && cur.phase in setOf("failed", "interrupted", "cancelled")) {
+                val samePeerResumable = cur.phase == "interrupted" &&
+                    cur.jobId.isNotEmpty() &&
+                    cur.verifiedBytes > 0L &&
+                    runCatching { store.job(cur.jobId)?.scope?.peer == transport.peerId }.getOrDefault(false)
+                if (samePeerResumable) {
+                    state.value = cur.copy(available = isAvailable, detail = "已重新连接电脑，可继续接收")
+                } else {
+                    state.value = State(available = isAvailable)
+                }
             } else {
                 publishAvailability()
             }

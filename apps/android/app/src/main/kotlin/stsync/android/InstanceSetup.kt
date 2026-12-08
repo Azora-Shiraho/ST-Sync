@@ -627,6 +627,30 @@ class AndroidSetupManager(private val context: Context) {
                     }
                     onProgress("正在导入用户资料…")
                     val dataRoot = importDataIfPresent(id, sourceDir)
+                    onProgress("正在切换酒馆并保存还原点…")
+                    val syntheticTask = store.create(
+                        SetupTask(
+                            id = id,
+                            source = "archive",
+                            operation = "install",
+                            state = "running",
+                            stage = "switching",
+                            detail = "正在从备份包导入完整酒馆",
+                            keepRecoveryPoint = keepRecoveryPoint,
+                        ),
+                    )
+                    try {
+                        switchSource(id, sourceDir, version, syntheticTask)
+                    } catch (err: Exception) {
+                        store.update(id) {
+                            it.copy(
+                                state = "failed",
+                                stage = "switching",
+                                detail = err.message?.takeIf { m -> m.isNotBlank() } ?: "切换酒馆失败",
+                            )
+                        }
+                        throw err
+                    }
                     var importedExtraCount = 0
                     if (siblingExtras.isNotEmpty()) {
                         onProgress("正在保存 ${siblingExtras.size} 个附加目录…")
@@ -660,17 +684,6 @@ class AndroidSetupManager(private val context: Context) {
                     if (relativeTavernSubpath.isNotEmpty() && (siblingExtras.isNotEmpty() || launcherShell != null)) {
                         AttachedExtrasStore.saveTavernSubpath(context, relativeTavernSubpath)
                     }
-                    onProgress("正在切换酒馆并保存还原点…")
-                    val syntheticTask = SetupTask(
-                        id = id,
-                        source = "archive",
-                        operation = "install",
-                        state = "running",
-                        stage = "switching",
-                        detail = "正在从备份包导入完整酒馆",
-                        keepRecoveryPoint = keepRecoveryPoint,
-                    )
-                    switchSource(id, sourceDir, version, syntheticTask)
                     val port = EmbeddedHost.reserveFreshPort(context, runtime.instance().port)
                     runtime.update {
                         it.copy(
@@ -695,6 +708,14 @@ class AndroidSetupManager(private val context: Context) {
                     }
                     EmbeddedHost.configure(context)
                     finishCommittedSwitch(File(root, "recovery/$id"))
+                    store.update(id) {
+                        it.copy(
+                            state = "succeeded",
+                            stage = "complete",
+                            detail = "已从备份包导入完整酒馆（$version）",
+                            recoveryPath = if (keepRecoveryPoint) File(root, "recovery/$id/tavern").absolutePath else "",
+                        )
+                    }
                     if (importedExtraCount > 0) {
                         "已从备份包导入完整酒馆（$version），并保存了 $importedExtraCount 项附加目录。"
                     } else {
@@ -1318,11 +1339,17 @@ class AndroidSetupManager(private val context: Context) {
             var fullBackup = false
             if (task.keepRecoveryPoint && prevDataDir != null && prevDataDir.isDirectory) {
                 val snapshotData = File(recovery, "data")
+                val stagingData = File(recovery, "data.tmp")
                 runCatching {
+                    if (stagingData.exists()) stagingData.deleteRecursively()
+                    val copied = prevDataDir.copyRecursively(stagingData, overwrite = true)
+                    require(copied) { "资料目录未能完整复制" }
                     if (snapshotData.exists()) snapshotData.deleteRecursively()
-                    prevDataDir.copyRecursively(snapshotData, overwrite = true)
+                    require(stagingData.renameTo(snapshotData)) { "无法提交资料目录快照" }
                     savedDataRoot = snapshotData.absolutePath
                     fullBackup = true
+                }.onFailure {
+                    runCatching { if (stagingData.exists()) stagingData.deleteRecursively() }
                 }
             }
             File(recovery, "runtime.json").writeText(JSONObject()

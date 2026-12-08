@@ -29,6 +29,13 @@
 #include <QMessageBox>
 #include <QAbstractButton>
 
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include "app/install_verification.hpp"
 #include "app/single_instance.hpp"
 #include "app/desktop_lifecycle.hpp"
@@ -347,8 +354,14 @@ int main(int argc, char* argv[]) {
         const QString root = isolated.path();
         stsync::desktop::verification::enable_offline();
         const auto isolate = [&](const char* key, const QString& leaf) {
-            const QString path = QDir(root).filePath(leaf);
+            const QString path = QDir::toNativeSeparators(QDir(root).filePath(leaf));
+#ifdef Q_OS_WIN
+            SetEnvironmentVariableW(
+                reinterpret_cast<LPCWSTR>(QString::fromLatin1(key).utf16()),
+                reinterpret_cast<LPCWSTR>(path.utf16()));
+#else
             qputenv(key, path.toUtf8());
+#endif
             return path;
         };
         isolate("STSYNC_OFFLINE_TEST_ROOT", QString());

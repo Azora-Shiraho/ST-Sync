@@ -11,8 +11,12 @@
 
 using namespace stsync::desktop;
 namespace {
+std::filesystem::path utf8_path(std::string_view utf8) {
+    return std::filesystem::path(
+        std::u8string_view(reinterpret_cast<const char8_t*>(utf8.data()), utf8.size()));
+}
 std::string fixture(std::string_view name) {
-    std::ifstream input(std::filesystem::path(STSYNC_FIXTURE_DIR) / "materials/plugins" / name, std::ios::binary);
+    std::ifstream input(utf8_path(STSYNC_FIXTURE_DIR) / "materials/plugins" / utf8_path(name), std::ios::binary);
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 stsync::core::EntrySnapshot observed(std::string_view bytes) {

@@ -661,7 +661,6 @@ if(STSYNC_BUILD_TESTS)
     # them is complete. Same sources, same assertions, no window and no controller.
     set(STSYNC_SYNC_TEST_ENGINE_SOURCES
         src/engine/profile.cpp
-    src/engine/archive_package.cpp
         src/engine/scope_names.cpp
         src/engine/toolchain.cpp
         src/engine/manifest.cpp
