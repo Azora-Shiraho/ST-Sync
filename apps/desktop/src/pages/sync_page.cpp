@@ -1269,10 +1269,8 @@ void SyncPage::refreshPairedDevices() {
             subText = QStringLiteral("当前已连接");
         } else if (!dev.lastSeen.isEmpty()) {
             subText = QStringLiteral("上次连接：%1").arg(dev.lastSeen);
-        } else if (!dev.lastAddress.isEmpty()) {
-            subText = dev.lastAddress;
         } else {
-            subText = QStringLiteral("已配对设备");
+            subText = QStringLiteral("未连接");
         }
         auto* subLbl = new Label(subText, dev.connected ? TextRole::kBody : TextRole::kCaption, row);
         if (dev.connected) {

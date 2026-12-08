@@ -539,6 +539,9 @@ fun ConnectComputerSheetOverlay(
     LaunchedEffect(visible) {
         if (visible) {
             openedDisconnected = status.connectedPeer.isEmpty()
+            if (status.port == 0 && status.connectedPeer.isEmpty()) {
+                node.start()
+            }
         }
     }
     LaunchedEffect(visible, status.connectedPeer) {
@@ -600,8 +603,12 @@ fun ConnectComputerSheetOverlay(
             ) {
                 DevicePage(
                     node = node,
-                    onAddDevice = {},
-                    onOpenDetail = {},
+                    onAddDevice = { node.start() },
+                    onOpenDetail = {
+                        if (status.port == 0 && status.connectedPeer.isEmpty()) {
+                            node.start()
+                        }
+                    },
                     onOpenTask = {},
                     title = "连接电脑",
                     onClose = onDismiss,
