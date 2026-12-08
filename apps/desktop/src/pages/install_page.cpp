@@ -409,9 +409,9 @@ private:
         titleFont.setWeight(m_inline ? QFont::Medium : QFont::DemiBold);
         const QFontMetricsF titleFm(titleFont);
         const QFontMetricsF subFm(theme.fontCaption());
-        const int baseH = m_inline ? theme.scaled(56.0) : theme.scaled(64.0);
+        const int baseH = m_inline ? theme.scaled(48.0) : theme.scaled(64.0);
         const int textH = static_cast<int>(titleFm.height() + (m_caption.isEmpty() ? 0.0 : subFm.height())) +
-                          theme.scaled(m_inline ? 18.0 : 24.0);
+                          theme.scaled(m_inline ? 16.0 : 24.0);
         setFixedHeight(std::max(baseH, textH));
         updateGeometry();
     }
@@ -604,8 +604,8 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     headerText->setSpacing(theme.scaled(2.0));
     m_lockedTitle = new Label(QStringLiteral("SillyTavern"), TextRole::kSection, headerRow);
     m_lockedSubtitle = new Label(QString(), TextRole::kCaption, headerRow);
+    m_lockedSubtitle->hide();
     headerText->addWidget(m_lockedTitle);
-    headerText->addWidget(m_lockedSubtitle);
     headerRowLayout->addLayout(headerText, 1);
 
     m_updateButton = new Button(QStringLiteral("更新酒馆"), headerRow);
@@ -631,8 +631,7 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     rowsCol->setSpacing(0);
 
     auto* cfgRow = new ManageEntryRow(
-        Icon::kSliders, QStringLiteral("酒馆配置（config.yaml）"),
-        QStringLiteral("端口、插件、访问安全、性能与自动备份"), card);
+        Icon::kSliders, QStringLiteral("酒馆配置（config.yaml）"), QString(), card);
     cfgRow->setInline(true);
     cfgRow->setObjectName(QStringLiteral("manageTavernConfigEntry"));
     connect(cfgRow, &QAbstractButton::clicked, this, &InstallPage::openConfigSubpage);
@@ -641,8 +640,7 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     rowsCol->addWidget(new Divider(card));
 
     auto* backupRow = new ManageEntryRow(
-        Icon::kPackage, QStringLiteral("创建备份"),
-        QStringLiteral("打包到本地备份库，可在设置中导出或删除"), card);
+        Icon::kPackage, QStringLiteral("创建备份"), QString(), card);
     backupRow->setInline(true);
     connect(backupRow, &QAbstractButton::clicked, this, &InstallPage::beginCreateBackup);
     m_createBackupButton = backupRow;
@@ -650,20 +648,11 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     rowsCol->addWidget(new Divider(card));
 
     auto* replaceRow = new ManageEntryRow(
-        Icon::kFolder, QStringLiteral("更换或重装酒馆"),
-        QStringLiteral("切换目录、在线下载或从备份包导入"), card);
+        Icon::kFolder, QStringLiteral("更换或重装酒馆"), QString(), card);
     replaceRow->setInline(true);
     connect(replaceRow, &QAbstractButton::clicked, this, &InstallPage::replaceTavernRequested);
     m_reconfigureButton = replaceRow;
     rowsCol->addWidget(replaceRow);
-    rowsCol->addWidget(new Divider(card));
-
-    auto* netRow = new ManageEntryRow(
-        Icon::kDownload, QStringLiteral("网络与镜像"), QString(), card);
-    netRow->setInline(true);
-    connect(netRow, &QAbstractButton::clicked, this, &InstallPage::networkSettingsRequested);
-    m_setNetworkTrailing = [netRow](const QString& summary) { netRow->setTrailingText(summary); };
-    rowsCol->addWidget(netRow);
 
     body->addLayout(rowsCol);
 
