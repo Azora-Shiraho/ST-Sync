@@ -405,7 +405,7 @@ qt_finalize_executable(stsync_desktop)
 if(STSYNC_BUILD_TESTS)
     # Independent injected-policy binary: never link its variant into the
     # production helper library or desktop support.
-    add_executable(stsync_private_copy_policy_tests EXCLUDE_FROM_ALL
+    add_executable(stsync_private_copy_policy_tests
         src/runtime/native_copy_parent.cpp src/runtime/native_private_leaf.cpp
         src/runtime/native_private_leaf_native.cpp
         tests/native_private_leaf_tests.cpp tests/native_copy_parent_tests.cpp
@@ -423,7 +423,7 @@ if(STSYNC_BUILD_TESTS)
     add_test(NAME desktop_private_copy_policy COMMAND stsync_private_copy_policy_tests)
     set_tests_properties(desktop_private_copy_policy PROPERTIES TIMEOUT 30 LABELS "desktop;helper;synthetic")
     # Optional real transient-file probe, explicitly built/run; never CTest.
-    add_executable(stsync_source_mapper_policy_tests EXCLUDE_FROM_ALL
+    add_executable(stsync_source_mapper_policy_tests
         src/runtime/captured_tree_export.cpp src/runtime/helper_capture_channel.cpp src/runtime/windows_private_pipe.cpp
         src/runtime/pinned_source_origin.cpp src/runtime/native_copy_parent.cpp
         src/runtime/native_private_leaf.cpp src/runtime/native_private_leaf_native.cpp
@@ -437,7 +437,7 @@ if(STSYNC_BUILD_TESTS)
     target_link_libraries(stsync_source_mapper_policy_tests PRIVATE stsync::core)
     set_target_properties(stsync_source_mapper_policy_tests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     if(WIN32)
-        target_link_libraries(stsync_source_mapper_policy_tests PRIVATE VssApi Ole32 Advapi32)
+        target_link_libraries(stsync_source_mapper_policy_tests PRIVATE VssApi Ole32 Advapi32 Bcrypt)
     endif()
     add_test(NAME desktop_source_mapper_policy COMMAND stsync_source_mapper_policy_tests)
     set_tests_properties(desktop_source_mapper_policy PROPERTIES TIMEOUT 30 LABELS "desktop;helper;synthetic")
@@ -454,7 +454,7 @@ if(STSYNC_BUILD_TESTS)
     target_link_libraries(stsync_private_copy_native_probe PRIVATE stsync_owned_vss_helper_runtime)
     set_target_properties(stsync_private_copy_native_probe PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     # Synthetic pipe implementation is linked only into this isolated policy target.
-    add_executable(stsync_helper_capture_channel_tests EXCLUDE_FROM_ALL
+    add_executable(stsync_helper_capture_channel_tests
         src/runtime/helper_capture_channel.cpp src/runtime/helper_recovery_custody.cpp tests/helper_capture_channel_policy_tests.cpp tests/recovery_custody_policy_tests.cpp
         "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
     target_include_directories(stsync_helper_capture_channel_tests PRIVATE
@@ -465,7 +465,7 @@ if(STSYNC_BUILD_TESTS)
     endif()
     add_test(NAME desktop_helper_capture_channel_policy COMMAND stsync_helper_capture_channel_tests)
     set_tests_properties(desktop_helper_capture_channel_policy PROPERTIES TIMEOUT 30 LABELS "desktop;helper;synthetic")
-    add_executable(stsync_owned_vss_helper_tests EXCLUDE_FROM_ALL
+    add_executable(stsync_owned_vss_helper_tests
         tests/owned_snapshot_driver_tests.cpp tests/capture_revocation_tests.cpp
         "${CMAKE_SOURCE_DIR}/tests/unit/test_main.cpp")
     target_include_directories(stsync_owned_vss_helper_tests PRIVATE

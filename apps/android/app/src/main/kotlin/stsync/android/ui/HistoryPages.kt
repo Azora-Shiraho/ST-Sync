@@ -632,7 +632,12 @@ fun InstallRecordDetailPage(
             }
         }
 
-        if (current.state in setOf("failed", "interrupted", "cancelled") || busy) {
+        if (current.state in setOf("failed", "interrupted", "cancelled") && current.source == "archive") {
+            SetupNotice(
+                title = "请重新选择备份包导入",
+                detail = "从备份包导入的任务不支持原地重试，请返回「管理」或「主页」重新选择 .stsync.zip 备份包。",
+            )
+        } else if (current.state in setOf("failed", "interrupted", "cancelled") || busy) {
             GlassPrimaryButton(
                 text = if (busy) "正在重试…" else "重试此任务",
                 enabled = !busy,

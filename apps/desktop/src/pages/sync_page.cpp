@@ -492,38 +492,6 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     });
 
     static_cast<QVBoxLayout*>(m_comparisonView->layout())->addWidget(content, 1);
-
-    Button* legacyBack = nullptr;
-    m_legacyView = buildSecondaryView(QStringLiteral("旧版客户端接收"), &legacyBack);
-    m_views->addWidget(m_legacyView);
-    legacyBack->setObjectName(QStringLiteral("syncLegacyBack"));
-    auto* legacyLayout = static_cast<QVBoxLayout*>(m_legacyView->layout());
-    auto* legacyBody = new QScrollArea(m_legacyView);
-    legacyBody->setWidgetResizable(true);
-    legacyBody->setFrameShape(QFrame::NoFrame);
-    auto* legacyContent = new QWidget(legacyBody);
-    auto* legacyContentLayout = new QVBoxLayout(legacyContent);
-    legacyContentLayout->setContentsMargins(theme.scaled(t.contentMargin), 0,
-                                           theme.scaled(t.contentMargin), theme.scaled(t.spaceMd));
-    auto* legacyCard = new Card(legacyContent);
-    legacyCard->setPadded(true);
-    auto* legacyNotice = new Label(QStringLiteral("接收旧版客户端发来的文件。"),
-                                   TextRole::kBody, legacyCard);
-    legacyNotice->setWordWrap(true);
-    legacyCard->body()->addWidget(legacyNotice);
-    legacyCard->body()->addWidget(m_legacyButton, 0, Qt::AlignLeft);
-    legacyContentLayout->addWidget(legacyCard);
-    legacyContentLayout->addStretch(1);
-    legacyBody->setWidget(legacyContent);
-    legacyLayout->addWidget(legacyBody, 1);
-    if (m_legacyEntry != nullptr) {
-        connect(m_legacyEntry, &QAbstractButton::clicked, this, [this, legacyBack] {
-            showView(m_legacyView, legacyBack);
-        });
-    }
-    connect(legacyBack, &QAbstractButton::clicked, this, [this] {
-        showView(m_homeView, m_legacyEntry);
-    });
     outer->addWidget(buildProgressRow());
     showView(m_homeView);
 

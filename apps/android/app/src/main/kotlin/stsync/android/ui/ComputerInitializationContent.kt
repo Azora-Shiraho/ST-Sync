@@ -272,7 +272,7 @@ fun ComputerInitializationContent(
         val connectionBroken = !connected || !available ||
             (hasRecoverableFailure && (
                 live.detail.contains("ST-E2004", ignoreCase = true) ||
-                    live.detail.contains("重新连接")
+                    live.detail.contains("请重新连接")
                 ))
         val needsReconnect = connectionBroken
 

@@ -33,6 +33,7 @@ bool WindowsPrivatePipe::receive_line(std::string& value, std::uint32_t, std::st
     ++receives; value = input; return receive_ok;
 }
 void WindowsPrivatePipe::close() { ++closes; }
+std::uint64_t WindowsPrivatePipe::duplicate_peer_handle(std::uint64_t, std::string&) { return 0; }
 }
 STSYNC_TEST(helper_channel_replay_never_reopens) {
     HelperCaptureChannel c(pipe(), HelperCaptureChannel::Side::Helper, std::string(64, 'a'), deadline());

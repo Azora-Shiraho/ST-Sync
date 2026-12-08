@@ -356,8 +356,12 @@ int main(int argc, char* argv[]) {
         const auto isolate = [&](const char* key, const QString& leaf) {
             const QString path = QDir::toNativeSeparators(QDir(root).filePath(leaf));
 #ifdef Q_OS_WIN
+            const QString wKey = QString::fromLatin1(key);
+            _wputenv_s(
+                reinterpret_cast<const wchar_t*>(wKey.utf16()),
+                reinterpret_cast<const wchar_t*>(path.utf16()));
             SetEnvironmentVariableW(
-                reinterpret_cast<LPCWSTR>(QString::fromLatin1(key).utf16()),
+                reinterpret_cast<LPCWSTR>(wKey.utf16()),
                 reinterpret_cast<LPCWSTR>(path.utf16()));
 #else
             qputenv(key, path.toUtf8());
