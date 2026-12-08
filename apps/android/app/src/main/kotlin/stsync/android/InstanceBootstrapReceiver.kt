@@ -45,7 +45,8 @@ class InstanceBootstrapReceiver internal constructor(
         val totalFiles: Long = 0, val totalBytes: Long = 0, val verifiedFiles: Long = 0,
         val verifiedBytes: Long = 0, val currentPath: String = "", val detail: String = "",
         val diagnosticError: String = "", val indexedEntries: Long = 0, val totalEntries: Long = 0,
-        val currentWrittenBytes: Long = 0, val bytesPerSecond: Long = 0) {
+        val currentWrittenBytes: Long = 0, val bytesPerSecond: Long = 0,
+        val desktopApproved: Boolean = false, val connectionUsed: Boolean = false) {
         val waitingDesktopApproval: Boolean
             get() = listOf(phase, detail, diagnosticError).any { it == "waiting_desktop_approval" }
         val waitingDesktopStop: Boolean
@@ -177,9 +178,13 @@ class InstanceBootstrapReceiver internal constructor(
                     cur.verifiedBytes > 0L &&
                     runCatching { store.job(cur.jobId)?.scope?.peer == transport.peerId }.getOrDefault(false)
                 if (samePeerResumable) {
-                    state.value = cur.copy(available = isAvailable, detail = "已重新连接电脑，可继续接收")
+                    state.value = cur.copy(
+                        available = isAvailable,
+                        connectionUsed = false,
+                        detail = "已重新连接电脑，可继续接收",
+                    )
                 } else {
-                    state.value = State(available = isAvailable)
+                    state.value = State(available = isAvailable, connectionUsed = false)
                 }
             } else {
                 publishAvailability()
@@ -207,7 +212,7 @@ class InstanceBootstrapReceiver internal constructor(
         }
     }
     private fun publishAvailability() { state.value = state.value.copy(available = enabled() &&
-        link != null && authority.available(connection)) }
+        link != null && authority.available(connection), connectionUsed = authority.isUsed(connection)) }
     private fun checkRunning() { authority.check(attempt); require(supports(selectedVersion)) { "初始化所选版本能力已失效" } }
 
     // Categories/exclusions must have been explained and explicitly accepted by UI.
@@ -241,7 +246,8 @@ class InstanceBootstrapReceiver internal constructor(
             store.create(scope); jobId = id; active = true
             appContext?.let { AppLogStore.begin(it, "bootstrap:$id") }
             logBootstrap(AppLogLevel.INFO, "开始向电脑请求初始化：version=$version budget=${NativeInbox.formatBytes(budget)}")
-            state.value = State(available = true, jobId = id, phase = "preparing", detail = "正在准备已批准范围的完整快照")
+            state.value = State(available = true, jobId = id, phase = "preparing",
+                detail = "正在准备已批准范围的完整快照", desktopApproved = false, connectionUsed = true)
             prepare(scope, "")
         }
         return id
@@ -261,7 +267,8 @@ class InstanceBootstrapReceiver internal constructor(
             own(id)
             attempt = authority.begin(request)
             jobId = id; active = true; nextEntry = 0
-            state.value = State(available = true, jobId = id, phase = "preparing", detail = "正在重新核对原快照")
+            state.value = State(available = true, jobId = id, phase = "preparing",
+                detail = "正在重新核对原快照", desktopApproved = false, connectionUsed = true)
             prepare(job.scope, job.snapshot)
         }
     }
@@ -389,7 +396,7 @@ class InstanceBootstrapReceiver internal constructor(
                     } else {
                         "电脑正在扫描与打包酒馆资料…"
                     }
-                    state.value = state.value.copy(detail = text)
+                    state.value = state.value.copy(detail = text, desktopApproved = true)
                 }
             }
             "ready" -> {
@@ -405,7 +412,7 @@ class InstanceBootstrapReceiver internal constructor(
                 verifiedFilesCount = 0L; verifiedBytesCount = 0L
                 state.value = state.value.copy(totalFiles = files, totalBytes = bytes, totalEntries = totals.entries,
                     indexedEntries = 0L, verifiedFiles = 0L, verifiedBytes = 0L, currentWrittenBytes = 0L,
-                    bytesPerSecond = 0L, phase = "indexing", detail = "正在同步目录索引")
+                    bytesPerSecond = 0L, phase = "indexing", detail = "正在同步目录索引", desktopApproved = true)
                 logBootstrap(AppLogLevel.INFO, "电脑打包完成：snapshot=${snapshot.take(12)} files=$files dirs=${totals.directories} entries=${totals.entries} total=${NativeInbox.formatBytes(bytes)}")
                 if (requireNotNull(store.job(jobId)).sealed) { nextEntry = 0; requestNextFile() } else requestPage()
             }

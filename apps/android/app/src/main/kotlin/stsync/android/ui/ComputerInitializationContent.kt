@@ -261,7 +261,7 @@ fun ComputerInitializationContent(
             }
         }
 
-        if (live.waitingDesktopApproval) {
+        if (live.waitingDesktopApproval && live.jobId.isEmpty()) {
             SetupNotice("等待电脑允许", "请在电脑弹窗中允许。")
         } else if (live.jobId.isEmpty() && live.phase == "failed") {
             SetupNotice("无法开始", UserErrors.message(live.detail), warning = true)
@@ -271,7 +271,8 @@ fun ComputerInitializationContent(
             live.phase in setOf("interrupted", "cancelled", "failed")
         val connectionBroken = !connected || !available ||
             (hasRecoverableFailure && (
-                live.detail.contains("ST-E2004", ignoreCase = true) ||
+                live.connectionUsed ||
+                    live.detail.contains("ST-E2004", ignoreCase = true) ||
                     live.detail.contains("请重新连接")
                 ))
         val needsReconnect = connectionBroken
@@ -300,15 +301,23 @@ fun ComputerInitializationContent(
                 live.bytesPerSecond > 0L -> "${live.bytesPerSecond} B/s"
                 else -> ""
             }
+            val awaitingDesktopApproval = live.waitingDesktopApproval ||
+                (live.phase == "preparing" && !live.desktopApproved && live.totalEntries == 0L)
             val progressSubtitle = when {
                 cancelledPhase -> if (live.verifiedBytes > 0L) {
-                    "已保留 ${NativeInbox.formatBytes(live.verifiedBytes)}，可继续接收或重新发起"
+                    if (live.connectionUsed) {
+                        "已保留 ${NativeInbox.formatBytes(live.verifiedBytes)}，重新连接电脑后可继续接收"
+                    } else {
+                        "已保留 ${NativeInbox.formatBytes(live.verifiedBytes)}，可继续接收或重新发起"
+                    }
+                } else if (live.connectionUsed) {
+                    "已取消本次迁移，重新连接电脑后即可再次发起"
                 } else {
                     "已取消本次迁移，可随时重新发起"
                 }
-                live.waitingDesktopApproval || (live.phase == "preparing" && live.totalEntries == 0L) ->
+                awaitingDesktopApproval ->
                     "请在电脑端弹窗中点击「允许发送」，确认后将自动开始传输"
-                live.phase == "preparing" -> "电脑端正在扫描与打包酒馆资料…"
+                live.phase == "preparing" -> live.detail.ifBlank { "电脑端正在扫描与打包酒馆资料…" }
                 live.phase == "indexing" -> if (live.totalEntries > 0L) {
                     "已读取 ${live.indexedEntries} / ${live.totalEntries} 项"
                 } else {
@@ -374,7 +383,7 @@ fun ComputerInitializationContent(
                 val friendlyTitle = when {
                     cancelledPhase -> "已取消接收"
                     errorPhase -> UserErrors.message(live.detail.ifBlank { live.phase })
-                    live.waitingDesktopApproval || (live.phase == "preparing" && live.totalEntries == 0L) -> "等待电脑端确认"
+                    awaitingDesktopApproval -> "等待电脑端确认"
                     live.phase == "preparing" -> "正在准备酒馆资料"
                     live.phase == "indexing" -> "正在读取文件清单"
                     live.phase == "receiving" -> "正在接收酒馆文件"

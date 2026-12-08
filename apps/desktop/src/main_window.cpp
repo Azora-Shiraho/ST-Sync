@@ -257,6 +257,13 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
                 auto* allowBtn = box.addButton(QStringLiteral("允许发送"), QMessageBox::AcceptRole);
                 auto* rejectBtn = box.addButton(QStringLiteral("拒绝"), QMessageBox::RejectRole);
                 box.setDefaultButton(allowBtn);
+                connect(m_connections, &NativeConnectionCoordinator::bootstrapFinished, &box,
+                        [&box, jobId = req.jobId](const QString& finishedJobId, bool, const QString&,
+                                                  const QString&) {
+                            if (finishedJobId == jobId && box.isVisible()) {
+                                box.reject();
+                            }
+                        });
                 QTimer::singleShot(0, &box, [&box] {
                     box.raise();
                     box.activateWindow();

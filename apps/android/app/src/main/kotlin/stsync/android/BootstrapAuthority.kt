@@ -50,6 +50,9 @@ internal class BootstrapAuthority {
     fun available(connection: Connection?): Boolean = synchronized(monitor) {
         connection != null && current === connection && connection.open && connection.capable
     }
+    fun isUsed(connection: Connection?): Boolean = synchronized(monitor) {
+        connection != null && current === connection && connection.used
+    }
     fun check(attempt: Attempt?) = synchronized(monitor) {
         check(attempt != null && attempt.reason == null && valid(attempt.request)) { "初始化已取消或连接授权失效" }
     }

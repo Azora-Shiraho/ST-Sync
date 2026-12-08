@@ -122,10 +122,10 @@ bool NativeConnectionCoordinator::requestBootstrapApproval(const BootstrapApprov
     m_bootstrapApproved = std::move(approved);
     m_bootstrapCancelled = std::move(cancelled);
     emit bootstrapStateChanged({request.jobId, QStringLiteral("waiting_desktop_approval"), {}, -1});
-    emit bootstrapApprovalRequested(request);
-    QTimer::singleShot(60000, this, [this, id=request.requestId] {
+    QTimer::singleShot(60000, this, [this, id = request.requestId] {
         if (m_bootstrapApproval.requestId == id) rejectBootstrap(id);
     });
+    emit bootstrapApprovalRequested(request);
     return true;
 }
 void NativeConnectionCoordinator::approveBootstrap(const QString& requestId) {

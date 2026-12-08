@@ -656,47 +656,54 @@ class AndroidSetupManager(private val context: Context) {
                         throw err
                     }
                     var importedExtraCount = 0
-                    if (siblingExtras.isNotEmpty()) {
-                        onProgress("正在保存 ${siblingExtras.size} 个附加目录…")
-                        val extrasRoot = AttachedExtrasStore.rootDir(context)
-                        siblingExtras.forEach { extra ->
-                            val target = File(extrasRoot, extra.name)
-                            val tempTarget = File(extrasRoot, "${extra.name}.stsync-tmp")
-                            val backupTarget = File(extrasRoot, "${extra.name}.stsync-old")
-                            if (tempTarget.exists()) tempTarget.deleteRecursively()
-                            if (backupTarget.exists()) backupTarget.deleteRecursively()
-                            try {
+                    val extrasRoot = AttachedExtrasStore.rootDir(context)
+                    val extrasStageDir = File(extrasRoot.parentFile, "${extrasRoot.name}.stsync-stage-$id")
+                    val extrasBackupDir = File(extrasRoot.parentFile, "${extrasRoot.name}.stsync-backup-$id")
+                    val shellDir = AttachedExtrasStore.launcherShellDir(context)
+                    val shellTmp = File(shellDir.parentFile, "${shellDir.name}.stsync-tmp-$id")
+                    val shellOld = File(shellDir.parentFile, "${shellDir.name}.stsync-old-$id")
+                    val swappedExtras = mutableListOf<Pair<File, File?>>()
+                    var shellSwapped = false
+                    var shellHadOld = false
+                    var extrasCommitted = false
+                    try {
+                        if (siblingExtras.isNotEmpty()) {
+                            onProgress("正在保存 ${siblingExtras.size} 个附加目录…")
+                            if (extrasStageDir.exists()) extrasStageDir.deleteRecursively()
+                            if (extrasBackupDir.exists()) extrasBackupDir.deleteRecursively()
+                            require(extrasStageDir.mkdirs()) { "无法创建附加项暂存目录" }
+                            require(extrasBackupDir.mkdirs()) { "无法创建附加项备份目录" }
+                            val stagedPairs = siblingExtras.mapIndexed { idx, extra ->
+                                val staged = File(extrasStageDir, "$idx")
                                 val copied = if (extra.isDirectory) {
-                                    extra.copyRecursively(tempTarget, overwrite = true)
+                                    extra.copyRecursively(staged, overwrite = true)
                                 } else {
-                                    extra.copyTo(tempTarget, overwrite = true)
-                                    tempTarget.exists()
+                                    extra.copyTo(staged, overwrite = true)
+                                    staged.exists()
                                 }
                                 require(copied) { "附加项写入失败：${extra.name}" }
+                                Triple(idx, extra, staged)
+                            }
+                            stagedPairs.forEach { (idx, extra, staged) ->
+                                val target = File(extrasRoot, extra.name)
+                                val backupSlot = File(extrasBackupDir, "$idx")
                                 val hadOld = target.exists()
                                 if (hadOld) {
-                                    require(target.renameTo(backupTarget)) { "无法暂存旧附加项：${extra.name}" }
+                                    require(target.renameTo(backupSlot)) { "无法暂存旧附加项：${extra.name}" }
                                 }
-                                if (!tempTarget.renameTo(target)) {
-                                    if (hadOld && backupTarget.exists()) backupTarget.renameTo(target)
+                                if (!staged.renameTo(target)) {
+                                    if (hadOld && backupSlot.exists()) backupSlot.renameTo(target)
                                     error("无法替换附加项：${extra.name}")
                                 }
-                                if (backupTarget.exists()) backupTarget.deleteRecursively()
+                                swappedExtras.add(target to if (hadOld) backupSlot else null)
                                 importedExtraCount++
-                            } finally {
-                                runCatching { if (tempTarget.exists()) tempTarget.deleteRecursively() }
                             }
                         }
-                    }
-                    if (launcherShell != null && launcherShell.second.isNotEmpty()) {
-                        onProgress("正在保留 SillyTavern-Launcher 外壳…")
-                        val shellDir = AttachedExtrasStore.launcherShellDir(context)
-                        val shellTmp = File(shellDir.parentFile, "${shellDir.name}.stsync-tmp")
-                        val shellOld = File(shellDir.parentFile, "${shellDir.name}.stsync-old")
-                        if (shellTmp.exists()) shellTmp.deleteRecursively()
-                        if (shellOld.exists()) shellOld.deleteRecursively()
-                        shellTmp.mkdirs()
-                        try {
+                        if (launcherShell != null && launcherShell.second.isNotEmpty()) {
+                            onProgress("正在保留 SillyTavern-Launcher 外壳…")
+                            if (shellTmp.exists()) shellTmp.deleteRecursively()
+                            if (shellOld.exists()) shellOld.deleteRecursively()
+                            require(shellTmp.mkdirs()) { "无法创建外壳暂存目录" }
                             launcherShell.second.forEach { item ->
                                 val target = File(shellTmp, item.name)
                                 val copied = if (item.isDirectory) {
@@ -707,54 +714,94 @@ class AndroidSetupManager(private val context: Context) {
                                 }
                                 require(copied) { "外壳文件写入失败：${item.name}" }
                             }
-                            val hadOld = shellDir.exists()
-                            if (hadOld) {
+                            shellHadOld = shellDir.exists()
+                            if (shellHadOld) {
                                 require(shellDir.renameTo(shellOld)) { "无法暂存旧外壳目录" }
                             }
                             if (!shellTmp.renameTo(shellDir)) {
-                                if (hadOld && shellOld.exists()) shellOld.renameTo(shellDir)
+                                if (shellHadOld && shellOld.exists()) shellOld.renameTo(shellDir)
                                 error("无法启用新外壳目录")
                             }
+                            shellSwapped = true
+                        } else if (shellDir.exists()) {
                             if (shellOld.exists()) shellOld.deleteRecursively()
-                        } finally {
-                            runCatching { if (shellTmp.exists()) shellTmp.deleteRecursively() }
+                            if (shellDir.renameTo(shellOld)) {
+                                shellHadOld = true
+                                shellSwapped = true
+                            } else {
+                                AttachedExtrasStore.clearLauncherShell(context)
+                            }
                         }
-                    } else {
-                        AttachedExtrasStore.clearLauncherShell(context)
-                    }
-                    if (relativeTavernSubpath.isNotEmpty() && (siblingExtras.isNotEmpty() || launcherShell != null)) {
-                        AttachedExtrasStore.saveTavernSubpath(context, relativeTavernSubpath)
-                    }
-                    val port = EmbeddedHost.reserveFreshPort(context, runtime.instance().port)
-                    runtime.update {
-                        it.copy(
-                            managed = true,
-                            state = "stopped",
-                            desiredState = "stopped",
-                            version = version,
-                            installPath = activeSource.absolutePath,
-                            dataRoot = dataRoot.absolutePath,
-                            logPath = File(root, "runtime.log").absolutePath,
-                            port = port,
-                            httpReady = false,
-                            processId = null,
-                            processStartTicks = "",
-                            host = "embedded",
-                            source = "archive",
-                            commit = "",
-                            recoveryPath = if (keepRecoveryPoint) File(root, "recovery/$id/tavern").absolutePath else "",
-                            accessUri = uri.toString(),
-                            detail = "已从备份包导入完整酒馆",
-                        )
-                    }
-                    EmbeddedHost.configure(context)
-                    store.update(id) {
-                        it.copy(
-                            state = "succeeded",
-                            stage = "complete",
-                            detail = "已从备份包导入完整酒馆（$version）",
-                            recoveryPath = if (keepRecoveryPoint) File(root, "recovery/$id/tavern").absolutePath else "",
-                        )
+                        if (relativeTavernSubpath.isNotEmpty() && (siblingExtras.isNotEmpty() || launcherShell != null)) {
+                            AttachedExtrasStore.saveTavernSubpath(context, relativeTavernSubpath)
+                        }
+                        val port = EmbeddedHost.reserveFreshPort(context, runtime.instance().port)
+                        runtime.update {
+                            it.copy(
+                                managed = true,
+                                state = "stopped",
+                                desiredState = "stopped",
+                                version = version,
+                                installPath = activeSource.absolutePath,
+                                dataRoot = dataRoot.absolutePath,
+                                logPath = File(root, "runtime.log").absolutePath,
+                                port = port,
+                                httpReady = false,
+                                processId = null,
+                                processStartTicks = "",
+                                host = "embedded",
+                                source = "archive",
+                                commit = "",
+                                recoveryPath = if (keepRecoveryPoint) File(root, "recovery/$id/tavern").absolutePath else "",
+                                accessUri = uri.toString(),
+                                detail = "已从备份包导入完整酒馆",
+                            )
+                        }
+                        EmbeddedHost.configure(context)
+                        store.update(id) {
+                            it.copy(
+                                state = "succeeded",
+                                stage = "complete",
+                                detail = "已从备份包导入完整酒馆（$version）",
+                                recoveryPath = if (keepRecoveryPoint) File(root, "recovery/$id/tavern").absolutePath else "",
+                            )
+                        }
+                        extrasCommitted = true
+                    } catch (err: Exception) {
+                        if (shellSwapped) {
+                            runCatching { if (shellDir.exists()) shellDir.deleteRecursively() }
+                            if (shellHadOld && shellOld.exists()) {
+                                runCatching { shellOld.renameTo(shellDir) }
+                            }
+                        }
+                        swappedExtras.asReversed().forEach { (target, backup) ->
+                            runCatching { if (target.exists()) target.deleteRecursively() }
+                            backup?.let { old ->
+                                if (old.exists()) runCatching { old.renameTo(target) }
+                            }
+                        }
+                        store.update(id) {
+                            it.copy(
+                                state = "failed",
+                                stage = "switching",
+                                detail = err.message?.takeIf { m -> m.isNotBlank() } ?: "导入附加项失败",
+                            )
+                        }
+                        throw err
+                    } finally {
+                        runCatching { if (extrasStageDir.exists()) extrasStageDir.deleteRecursively() }
+                        runCatching { if (shellTmp.exists()) shellTmp.deleteRecursively() }
+                        if (extrasCommitted) {
+                            runCatching { if (extrasBackupDir.exists()) extrasBackupDir.deleteRecursively() }
+                            runCatching { if (shellOld.exists()) shellOld.deleteRecursively() }
+                        } else {
+                            runCatching {
+                                if (extrasBackupDir.exists() && extrasBackupDir.listFiles().isNullOrEmpty()) {
+                                    extrasBackupDir.deleteRecursively()
+                                }
+                            }
+                            runCatching { if (shellOld.exists() && !shellHadOld) shellOld.deleteRecursively() }
+                        }
                     }
                     finishCommittedSwitch(File(root, "recovery/$id"))
                     if (importedExtraCount > 0) {

@@ -320,7 +320,7 @@ bool verify_preview_item(const SyncItem& item, const std::string& source_root,
                    content_matches(snapshot.content, size, digest);
         }
         std::error_code error;
-        const auto status = fs::symlink_status(path, error);
+        const auto status = fs::symlink_status(path_from_utf8(path), error);
         return (!error && !fs::exists(status)) || error == std::errc::no_such_file_or_directory;
     };
     if (!check_snapshot(item.states.local, source_root, item.path)) {
