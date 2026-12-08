@@ -208,6 +208,8 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $outPath = $env:STSYNC_OUT
 $tmpOut = "$outPath.part"
+$outFull = [IO.Path]::GetFullPath($outPath)
+$tmpFull = [IO.Path]::GetFullPath($tmpOut)
 if (Test-Path -LiteralPath $tmpOut) { Remove-Item -LiteralPath $tmpOut -Force }
 $skipDirs = @('.git', 'node_modules', '.stsync', '_sync-report', 'logs', '.cache', 'npm-cache', '.github', '.vscode')
 $storeExts = @('.png','.jpg','.jpeg','.webp','.gif','.bmp','.ico','.mp3','.mp4','.ogg','.m4a','.webm','.wav','.flac','.zip','.gz','.tgz','.7z','.rar','.woff2')
@@ -232,6 +234,9 @@ try {
                     $stack.Push($entry)
                 } else {
                     if ($name -eq '.DS_Store' -or $name -eq '.nomedia') { continue }
+                    $entryFull = [IO.Path]::GetFullPath($entry)
+                    if ([string]::Equals($entryFull, $outFull, [StringComparison]::OrdinalIgnoreCase) -or
+                        [string]::Equals($entryFull, $tmpFull, [StringComparison]::OrdinalIgnoreCase)) { continue }
                     $rel = $entry.Substring($srcRoot.Length).TrimStart('\','/').Replace('\','/')
                     $zipPath = "$prefix/$rel"
                     $ext = [IO.Path]::GetExtension($entry).ToLowerInvariant()

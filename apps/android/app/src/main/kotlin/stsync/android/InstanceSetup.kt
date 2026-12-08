@@ -646,35 +646,66 @@ class AndroidSetupManager(private val context: Context) {
                     try {
                         switchSource(id, sourceDir, version, syntheticTask)
                     } catch (err: Exception) {
+                        val errDetail = err.message?.takeIf { m -> m.isNotBlank() } ?: "切换酒馆失败"
                         store.update(id) {
                             it.copy(
                                 state = "failed",
                                 stage = "switching",
-                                detail = err.message?.takeIf { m -> m.isNotBlank() } ?: "切换酒馆失败",
+                                detail = errDetail,
+                            )
+                        }
+                        runCatching { recoverPendingSwitches() }
+                        store.update(id) {
+                            it.copy(
+                                state = "failed",
+                                stage = "switching",
+                                detail = errDetail,
                             )
                         }
                         throw err
                     }
                     var importedExtraCount = 0
+                    val recoveryDir = File(root, "recovery/$id")
                     val extrasRoot = AttachedExtrasStore.rootDir(context)
                     val extrasStageDir = File(extrasRoot.parentFile, "${extrasRoot.name}.stsync-stage-$id")
                     val extrasBackupDir = File(extrasRoot.parentFile, "${extrasRoot.name}.stsync-backup-$id")
                     val shellDir = AttachedExtrasStore.launcherShellDir(context)
                     val shellTmp = File(shellDir.parentFile, "${shellDir.name}.stsync-tmp-$id")
                     val shellOld = File(shellDir.parentFile, "${shellDir.name}.stsync-old-$id")
-                    val swappedExtras = mutableListOf<Pair<File, File?>>()
-                    var shellSwapped = false
-                    var shellHadOld = false
+                    val willClearShell = launcherShell == null || launcherShell.second.isEmpty()
+                    val shellHadOldAtStart = shellDir.exists()
+                    val existingExtraNames = siblingExtras
+                        .filter { File(extrasRoot, it.name).exists() }
+                        .map { it.name }
+                        .toSet()
+                    val addedOnlyExtraNames = siblingExtras
+                        .map { it.name }
+                        .filterNot { it in existingExtraNames }
                     var extrasCommitted = false
                     try {
+                        if (siblingExtras.isNotEmpty() || !willClearShell || shellHadOldAtStart) {
+                            writeExtrasSwitchJournal(
+                                directory = recoveryDir,
+                                extrasRoot = extrasRoot,
+                                extrasBackupDir = extrasBackupDir,
+                                extrasStageDir = extrasStageDir,
+                                replacedNames = existingExtraNames.toList(),
+                                addedOnlyNames = addedOnlyExtraNames,
+                                shellDir = shellDir,
+                                shellOld = shellOld,
+                                shellTmp = shellTmp,
+                                shellHadOld = shellHadOldAtStart,
+                                shellInstalling = !willClearShell,
+                            )
+                        }
                         if (siblingExtras.isNotEmpty()) {
                             onProgress("正在保存 ${siblingExtras.size} 个附加目录…")
                             if (extrasStageDir.exists()) extrasStageDir.deleteRecursively()
                             if (extrasBackupDir.exists()) extrasBackupDir.deleteRecursively()
                             require(extrasStageDir.mkdirs()) { "无法创建附加项暂存目录" }
                             require(extrasBackupDir.mkdirs()) { "无法创建附加项备份目录" }
-                            val stagedPairs = siblingExtras.mapIndexed { idx, extra ->
-                                val staged = File(extrasStageDir, "$idx")
+                            val stagedPairs = siblingExtras.map { extra ->
+                                val staged = File(extrasStageDir, extra.name)
                                 val copied = if (extra.isDirectory) {
                                     extra.copyRecursively(staged, overwrite = true)
                                 } else {
@@ -682,11 +713,11 @@ class AndroidSetupManager(private val context: Context) {
                                     staged.exists()
                                 }
                                 require(copied) { "附加项写入失败：${extra.name}" }
-                                Triple(idx, extra, staged)
+                                extra to staged
                             }
-                            stagedPairs.forEach { (idx, extra, staged) ->
+                            stagedPairs.forEach { (extra, staged) ->
                                 val target = File(extrasRoot, extra.name)
-                                val backupSlot = File(extrasBackupDir, "$idx")
+                                val backupSlot = File(extrasBackupDir, extra.name)
                                 val hadOld = target.exists()
                                 if (hadOld) {
                                     require(target.renameTo(backupSlot)) { "无法暂存旧附加项：${extra.name}" }
@@ -695,16 +726,15 @@ class AndroidSetupManager(private val context: Context) {
                                     if (hadOld && backupSlot.exists()) backupSlot.renameTo(target)
                                     error("无法替换附加项：${extra.name}")
                                 }
-                                swappedExtras.add(target to if (hadOld) backupSlot else null)
                                 importedExtraCount++
                             }
                         }
-                        if (launcherShell != null && launcherShell.second.isNotEmpty()) {
+                        if (!willClearShell) {
                             onProgress("正在保留 SillyTavern-Launcher 外壳…")
                             if (shellTmp.exists()) shellTmp.deleteRecursively()
                             if (shellOld.exists()) shellOld.deleteRecursively()
                             require(shellTmp.mkdirs()) { "无法创建外壳暂存目录" }
-                            launcherShell.second.forEach { item ->
+                            launcherShell!!.second.forEach { item ->
                                 val target = File(shellTmp, item.name)
                                 val copied = if (item.isDirectory) {
                                     item.copyRecursively(target, overwrite = true)
@@ -714,21 +744,16 @@ class AndroidSetupManager(private val context: Context) {
                                 }
                                 require(copied) { "外壳文件写入失败：${item.name}" }
                             }
-                            shellHadOld = shellDir.exists()
-                            if (shellHadOld) {
+                            if (shellHadOldAtStart) {
                                 require(shellDir.renameTo(shellOld)) { "无法暂存旧外壳目录" }
                             }
                             if (!shellTmp.renameTo(shellDir)) {
-                                if (shellHadOld && shellOld.exists()) shellOld.renameTo(shellDir)
+                                if (shellHadOldAtStart && shellOld.exists()) shellOld.renameTo(shellDir)
                                 error("无法启用新外壳目录")
                             }
-                            shellSwapped = true
-                        } else if (shellDir.exists()) {
+                        } else if (shellHadOldAtStart) {
                             if (shellOld.exists()) shellOld.deleteRecursively()
-                            if (shellDir.renameTo(shellOld)) {
-                                shellHadOld = true
-                                shellSwapped = true
-                            } else {
+                            if (!shellDir.renameTo(shellOld)) {
                                 AttachedExtrasStore.clearLauncherShell(context)
                             }
                         }
@@ -768,39 +793,30 @@ class AndroidSetupManager(private val context: Context) {
                         }
                         extrasCommitted = true
                     } catch (err: Exception) {
-                        if (shellSwapped) {
-                            runCatching { if (shellDir.exists()) shellDir.deleteRecursively() }
-                            if (shellHadOld && shellOld.exists()) {
-                                runCatching { shellOld.renameTo(shellDir) }
-                            }
-                        }
-                        swappedExtras.asReversed().forEach { (target, backup) ->
-                            runCatching { if (target.exists()) target.deleteRecursively() }
-                            backup?.let { old ->
-                                if (old.exists()) runCatching { old.renameTo(target) }
-                            }
-                        }
+                        val errDetail = err.message?.takeIf { m -> m.isNotBlank() } ?: "导入附加项失败"
+                        runCatching { rollbackExtrasSwitchJournal(recoveryDir) }
                         store.update(id) {
                             it.copy(
                                 state = "failed",
                                 stage = "switching",
-                                detail = err.message?.takeIf { m -> m.isNotBlank() } ?: "导入附加项失败",
+                                detail = errDetail,
+                            )
+                        }
+                        runCatching { recoverPendingSwitches() }
+                        store.update(id) {
+                            it.copy(
+                                state = "failed",
+                                stage = "switching",
+                                detail = errDetail,
                             )
                         }
                         throw err
                     } finally {
-                        runCatching { if (extrasStageDir.exists()) extrasStageDir.deleteRecursively() }
-                        runCatching { if (shellTmp.exists()) shellTmp.deleteRecursively() }
                         if (extrasCommitted) {
-                            runCatching { if (extrasBackupDir.exists()) extrasBackupDir.deleteRecursively() }
-                            runCatching { if (shellOld.exists()) shellOld.deleteRecursively() }
+                            runCatching { cleanupCommittedExtrasSwitchJournal(recoveryDir) }
                         } else {
-                            runCatching {
-                                if (extrasBackupDir.exists() && extrasBackupDir.listFiles().isNullOrEmpty()) {
-                                    extrasBackupDir.deleteRecursively()
-                                }
-                            }
-                            runCatching { if (shellOld.exists() && !shellHadOld) shellOld.deleteRecursively() }
+                            runCatching { if (extrasStageDir.exists()) extrasStageDir.deleteRecursively() }
+                            runCatching { if (shellTmp.exists()) shellTmp.deleteRecursively() }
                         }
                     }
                     finishCommittedSwitch(File(root, "recovery/$id"))
@@ -1477,6 +1493,7 @@ class AndroidSetupManager(private val context: Context) {
             val info = JSONObject(AtomicFile(pending).openRead().use { it.readBytes().toString(Charsets.UTF_8) })
             val staged = File(info.getString("stagingPath"))
             val old = File(directory, "tavern")
+            rollbackExtrasSwitchJournal(directory)
             rollbackSourceSwitch(root, staged, old, info.getBoolean("hadOld"))
             runtime.update { it.copy(
                 managed = info.optBoolean("managed"), state = if (info.optBoolean("managed")) "stopped" else "not_prepared",
@@ -1526,8 +1543,114 @@ class AndroidSetupManager(private val context: Context) {
                 cleanupCommittedSetupData(root, info, references)
                 cleanupCommittedSetupSwitch(root, directory)
             }
+            cleanupCommittedExtrasSwitchJournal(directory)
             clearSetupSwitchJournal(directory)
         }
+    }
+
+    private fun writeExtrasSwitchJournal(
+        directory: File,
+        extrasRoot: File,
+        extrasBackupDir: File,
+        extrasStageDir: File,
+        replacedNames: List<String>,
+        addedOnlyNames: List<String>,
+        shellDir: File,
+        shellOld: File,
+        shellTmp: File,
+        shellHadOld: Boolean,
+        shellInstalling: Boolean,
+    ) {
+        directory.mkdirs()
+        val payload = JSONObject()
+            .put("extrasRoot", extrasRoot.absolutePath)
+            .put("extrasBackupDir", extrasBackupDir.absolutePath)
+            .put("extrasStageDir", extrasStageDir.absolutePath)
+            .put("replacedNames", org.json.JSONArray(replacedNames))
+            .put("addedOnlyNames", org.json.JSONArray(addedOnlyNames))
+            .put("shellDir", shellDir.absolutePath)
+            .put("shellOld", shellOld.absolutePath)
+            .put("shellTmp", shellTmp.absolutePath)
+            .put("shellHadOld", shellHadOld)
+            .put("shellInstalling", shellInstalling)
+        val atomic = AtomicFile(File(directory, "extras-journal.json"))
+        val out = atomic.startWrite()
+        try {
+            out.write(payload.toString().toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(out)
+        } catch (err: Exception) {
+            atomic.failWrite(out)
+            throw err
+        }
+    }
+
+    private fun rollbackExtrasSwitchJournal(directory: File) {
+        val journalFile = File(directory, "extras-journal.json")
+        if (!journalFile.isFile) return
+        val info = runCatching {
+            JSONObject(AtomicFile(journalFile).openRead().use { it.readBytes().toString(Charsets.UTF_8) })
+        }.getOrNull() ?: return
+        val extrasRoot = File(info.getString("extrasRoot"))
+        val extrasBackupDir = File(info.getString("extrasBackupDir"))
+        val extrasStageDir = File(info.getString("extrasStageDir"))
+        val shellDir = File(info.getString("shellDir"))
+        val shellOld = File(info.getString("shellOld"))
+        val shellTmp = File(info.getString("shellTmp"))
+        val shellHadOld = info.optBoolean("shellHadOld")
+        val shellInstalling = info.optBoolean("shellInstalling")
+
+        if (shellOld.exists()) {
+            runCatching { if (shellDir.exists()) shellDir.deleteRecursively() }
+            runCatching { shellOld.renameTo(shellDir) }
+        } else if (!shellHadOld && shellInstalling && shellDir.exists()) {
+            runCatching { shellDir.deleteRecursively() }
+        }
+
+        val addedOnly = info.optJSONArray("addedOnlyNames")
+        if (addedOnly != null) {
+            for (i in 0 until addedOnly.length()) {
+                val target = File(extrasRoot, addedOnly.getString(i))
+                runCatching { if (target.exists()) target.deleteRecursively() }
+            }
+        }
+        val replaced = info.optJSONArray("replacedNames")
+        if (replaced != null) {
+            for (i in replaced.length() - 1 downTo 0) {
+                val name = replaced.getString(i)
+                val backup = File(extrasBackupDir, name)
+                if (backup.exists()) {
+                    val target = File(extrasRoot, name)
+                    runCatching { if (target.exists()) target.deleteRecursively() }
+                    runCatching { backup.renameTo(target) }
+                }
+            }
+        }
+
+        runCatching { if (extrasStageDir.exists()) extrasStageDir.deleteRecursively() }
+        runCatching { if (shellTmp.exists()) shellTmp.deleteRecursively() }
+        runCatching {
+            if (extrasBackupDir.exists() && extrasBackupDir.listFiles().isNullOrEmpty()) {
+                extrasBackupDir.deleteRecursively()
+            }
+        }
+        if (!extrasBackupDir.exists() && !shellOld.exists()) {
+            runCatching { journalFile.delete() }
+        }
+    }
+
+    private fun cleanupCommittedExtrasSwitchJournal(directory: File) {
+        val journalFile = File(directory, "extras-journal.json")
+        if (!journalFile.isFile) return
+        val info = runCatching {
+            JSONObject(AtomicFile(journalFile).openRead().use { it.readBytes().toString(Charsets.UTF_8) })
+        }.getOrNull()
+        if (info != null) {
+            runCatching { File(info.getString("extrasStageDir")).deleteRecursively() }
+            runCatching { File(info.getString("extrasBackupDir")).deleteRecursively() }
+            runCatching { File(info.getString("shellTmp")).deleteRecursively() }
+            runCatching { File(info.getString("shellOld")).deleteRecursively() }
+        }
+        runCatching { journalFile.delete() }
     }
 
     private suspend fun importDataIfPresent(id: String, source: File): File {
