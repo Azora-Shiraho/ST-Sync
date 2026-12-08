@@ -168,7 +168,12 @@ class InstanceBootstrapReceiver internal constructor(
         postLifecycle("connection") {
             if (!authority.current(token)) return@postLifecycle
             interrupt("interrupted", "连接已变更，请核对原作业后继续")
-            link = transport; connection = token; publishAvailability()
+            link = transport; connection = token
+            if (!active && state.value.phase in setOf("failed", "interrupted", "cancelled")) {
+                state.value = State(available = enabled() && link != null && authority.available(connection))
+            } else {
+                publishAvailability()
+            }
         }
         token
     }
