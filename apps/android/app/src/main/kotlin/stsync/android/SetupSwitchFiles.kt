@@ -89,7 +89,10 @@ internal fun rollbackSourceSwitch(root: File, staged: File, old: File, hadOld: B
     val active = File(root, "tavern")
     require(staged.canonicalPath.startsWith(root.canonicalPath + File.separator)) { "恢复暂存位置无效" }
     require(staged.canonicalFile != active.canonicalFile) { "恢复暂存位置与运行位置冲突" }
-    if (!staged.exists() && active.exists()) {
+    // When hadOld is true and old no longer exists while active is already present,
+    // the original instance has already been restored (or was never moved); never
+    // move the restored original instance into staged on retry.
+    if ((!hadOld || old.exists()) && !staged.exists() && active.exists()) {
         staged.parentFile?.mkdirs()
         require(active.renameTo(staged)) { "无法保留未完成的新版本，请勿删除恢复点" }
     }

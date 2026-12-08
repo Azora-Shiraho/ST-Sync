@@ -54,9 +54,17 @@ object AttachedExtrasStore {
         val file = File(rootDir(context), META_FILE)
         val clean = subpath.trim().trim('/')
         if (clean.isEmpty()) {
-            runCatching { file.delete() }
-        } else {
-            runCatching { file.writeText(clean, Charsets.UTF_8) }
+            require(!file.exists() || file.delete()) { "无法清理酒馆相对路径记录" }
+            return
+        }
+        val atomic = androidx.core.util.AtomicFile(file)
+        val out = atomic.startWrite()
+        try {
+            out.write(clean.toByteArray(Charsets.UTF_8))
+            atomic.finishWrite(out)
+        } catch (err: Exception) {
+            atomic.failWrite(out)
+            throw err
         }
     }
 

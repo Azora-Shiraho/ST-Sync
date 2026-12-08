@@ -228,11 +228,12 @@ object ArchivePackageManager {
     }
 
     fun suggestedFileName(kind: String, layout: String, tavernVersion: String): String {
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val suffix = java.util.UUID.randomUUID().toString().replace("-", "").take(4)
         val layoutTag = if (layout == LAYOUT_FULL) "full" else "data"
         val verTag = tavernVersion.trim().replace(Regex("[^A-Za-z0-9._-]"), "")
             .takeIf { it.isNotEmpty() }?.let { "-$it" }.orEmpty()
-        return "stsync-$kind-$layoutTag$verTag-$stamp.stsync.zip"
+        return "stsync-$kind-$layoutTag$verTag-$stamp-$suffix.stsync.zip"
     }
 
     fun currentTavernDirs(context: Context): Triple<File, File, RuntimeInstance> {
@@ -263,18 +264,19 @@ object ArchivePackageManager {
         val dir = localBackupsDir(context)
         dir.mkdirs()
         val (_, _, runtime) = currentTavernDirs(context)
-        val fileName = suggestedFileName(KIND_BACKUP, layout, runtime.version)
-        val target = File(dir, fileName)
-        val tmp = File(dir, "$fileName.tmp")
+        var fileName = suggestedFileName(KIND_BACKUP, layout, runtime.version)
+        var target = File(dir, fileName)
+        while (target.exists()) {
+            fileName = suggestedFileName(KIND_BACKUP, layout, runtime.version)
+            target = File(dir, fileName)
+        }
+        val tmp = File(dir, "$fileName.${java.util.UUID.randomUUID()}.tmp")
         try {
             val manifest = tmp.outputStream().buffered().use { out ->
                 exportCurrentTavern(context, layout, out, onProgress)
             }
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
+            require(!target.exists()) { "目标备份文件已存在，已拒绝覆盖：${target.name}" }
+            java.nio.file.Files.move(tmp.toPath(), target.toPath())
             return target to manifest
         } catch (err: Throwable) {
             runCatching { tmp.delete() }

@@ -835,7 +835,9 @@ class AndroidSetupManager(private val context: Context) {
                     }
                 }
             } finally {
-                runCatching { if (staging.exists()) staging.deleteRecursively() }
+                if (!runCatching { hasPendingSourceSwitch(root) }.getOrDefault(true)) {
+                    runCatching { if (staging.exists()) staging.deleteRecursively() }
+                }
             }
         }
     }

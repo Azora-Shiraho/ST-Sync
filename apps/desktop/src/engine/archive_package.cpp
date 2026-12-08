@@ -279,6 +279,7 @@ try {
         $stack.Push($srcRoot)
         while ($stack.Count -gt 0) {
             $dir = $stack.Pop()
+            $emittedInDir = $false
             foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($dir)) {
                 $attr = [IO.File]::GetAttributes($entry)
                 if (($attr -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
@@ -294,6 +295,7 @@ try {
                         }
                     }
                     if ($skipExcluded) { continue }
+                    $emittedInDir = $true
                     $stack.Push($entry)
                 } else {
                     if ($name -eq '.DS_Store' -or $name -eq '.nomedia') { continue }
@@ -305,7 +307,13 @@ try {
                     $ext = [IO.Path]::GetExtension($entry).ToLowerInvariant()
                     $level = if ($storeExts -contains $ext) { [IO.Compression.CompressionLevel]::NoCompression } else { [IO.Compression.CompressionLevel]::Optimal }
                     [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $entry, $zipPath, $level) | Out-Null
+                    $emittedInDir = $true
                 }
+            }
+            if (-not $emittedInDir) {
+                $relDir = $dir.Substring($srcRoot.Length).TrimStart('\','/').Replace('\','/')
+                $zipDir = if ([string]::IsNullOrEmpty($relDir)) { "$prefix/" } else { "$prefix/$relDir/" }
+                $zip.CreateEntry($zipDir) | Out-Null
             }
         }
     }
@@ -390,24 +398,129 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $destRoot = [IO.Path]::GetFullPath($env:STSYNC_TARGET)
 [IO.Directory]::CreateDirectory($destRoot) | Out-Null
 $destPrefix = $destRoot.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
-$zip = [IO.Compression.ZipFile]::OpenRead($env:STSYNC_ARCHIVE)
+$parentDir = [IO.Path]::GetDirectoryName($destRoot.TrimEnd('\','/'))
+if ([string]::IsNullOrEmpty($parentDir)) { $parentDir = [IO.Path]::GetTempPath() }
+$baseName = [IO.Path]::GetFileName($destRoot.TrimEnd('\','/'))
+if ([string]::IsNullOrEmpty($baseName)) { $baseName = 'stsync-import' }
+$tag = [Guid]::NewGuid().ToString('N').Substring(0, 8)
+$stageRoot = [IO.Path]::GetFullPath((Join-Path $parentDir "$baseName.stsync-stage-$tag"))
+$backupRoot = [IO.Path]::GetFullPath((Join-Path $parentDir "$baseName.stsync-backup-$tag"))
+$stagePrefix = $stageRoot.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+$stagedDirs = New-Object System.Collections.Generic.List[string]
+$stagedFiles = New-Object System.Collections.Generic.List[string]
+$appliedFiles = New-Object System.Collections.Generic.List[object]
+$createdDirs = New-Object System.Collections.Generic.List[string]
+$committed = $false
 try {
-    foreach ($entry in $zip.Entries) {
-        $norm = $entry.FullName.Replace('\','/')
-        if (-not $norm.StartsWith('content/')) { continue }
-        $rel = $norm.Substring(8).TrimStart('/')
-        if ([string]::IsNullOrEmpty($rel)) { continue }
-        if ($rel.Contains('..')) { throw "非法路径：$norm" }
-        $target = [IO.Path]::GetFullPath((Join-Path $destRoot $rel))
-        if (-not $target.StartsWith($destPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "路径越界：$norm" }
-        if ($norm.EndsWith('/')) {
-            [IO.Directory]::CreateDirectory($target) | Out-Null
-        } else {
-            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+    [IO.Directory]::CreateDirectory($stageRoot) | Out-Null
+    $zip = [IO.Compression.ZipFile]::OpenRead($env:STSYNC_ARCHIVE)
+    try {
+        foreach ($entry in $zip.Entries) {
+            $norm = $entry.FullName.Replace('\','/')
+            if (-not $norm.StartsWith('content/')) { continue }
+            $rel = $norm.Substring(8).TrimStart('/')
+            if ([string]::IsNullOrEmpty($rel)) { continue }
+            if ($rel.Contains('..')) { throw "非法路径：$norm" }
+            $stageTarget = [IO.Path]::GetFullPath((Join-Path $stageRoot $rel))
+            if (-not $stageTarget.StartsWith($stagePrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "路径越界：$norm" }
+            $destCheck = [IO.Path]::GetFullPath((Join-Path $destRoot $rel))
+            if (-not $destCheck.StartsWith($destPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "路径越界：$norm" }
+            if ($norm.EndsWith('/')) {
+                [IO.Directory]::CreateDirectory($stageTarget) | Out-Null
+                $stagedDirs.Add($rel.TrimEnd('/'))
+            } else {
+                $stageParent = [IO.Path]::GetDirectoryName($stageTarget)
+                [IO.Directory]::CreateDirectory($stageParent) | Out-Null
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $stageTarget, $true)
+                $stagedFiles.Add($rel)
+            }
+        }
+    } finally { $zip.Dispose() }
+
+    # Pre-validate destination type conflicts before modifying any target file.
+    foreach ($relDir in $stagedDirs) {
+        if ([string]::IsNullOrEmpty($relDir)) { continue }
+        $destPath = [IO.Path]::GetFullPath((Join-Path $destRoot $relDir))
+        if ([IO.File]::Exists($destPath)) { throw "目标路径已存在同名文件：$relDir" }
+    }
+    foreach ($relFile in $stagedFiles) {
+        $destPath = [IO.Path]::GetFullPath((Join-Path $destRoot $relFile))
+        if ([IO.Directory]::Exists($destPath)) { throw "目标路径已存在同名目录：$relFile" }
+        $curParent = [IO.Path]::GetDirectoryName($destPath)
+        while (-not [string]::IsNullOrEmpty($curParent) -and -not [string]::Equals($curParent, $destRoot, [StringComparison]::OrdinalIgnoreCase)) {
+            if ([IO.File]::Exists($curParent)) { throw "目标父路径为已存在文件：$curParent" }
+            $curParent = [IO.Path]::GetDirectoryName($curParent)
         }
     }
-} finally { $zip.Dispose() }
+
+    # Apply with full rollback on any error.
+    [IO.Directory]::CreateDirectory($backupRoot) | Out-Null
+    foreach ($relDir in $stagedDirs) {
+        if ([string]::IsNullOrEmpty($relDir)) { continue }
+        $destPath = [IO.Path]::GetFullPath((Join-Path $destRoot $relDir))
+        if (-not [IO.Directory]::Exists($destPath)) {
+            [IO.Directory]::CreateDirectory($destPath) | Out-Null
+            $createdDirs.Add($destPath)
+        }
+    }
+    foreach ($relFile in $stagedFiles) {
+        $srcPath = [IO.Path]::GetFullPath((Join-Path $stageRoot $relFile))
+        $destPath = [IO.Path]::GetFullPath((Join-Path $destRoot $relFile))
+        $destParent = [IO.Path]::GetDirectoryName($destPath)
+        if (-not [IO.Directory]::Exists($destParent)) {
+            [IO.Directory]::CreateDirectory($destParent) | Out-Null
+            $createdDirs.Add($destParent)
+        }
+        $hadOld = [IO.File]::Exists($destPath)
+        $bakPath = [IO.Path]::GetFullPath((Join-Path $backupRoot $relFile))
+        if ($hadOld) {
+            [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($bakPath)) | Out-Null
+            [IO.File]::Move($destPath, $bakPath)
+        }
+        try {
+            [IO.File]::Move($srcPath, $destPath)
+        } catch {
+            if ($hadOld -and [IO.File]::Exists($bakPath) -and -not [IO.File]::Exists($destPath)) {
+                [IO.File]::Move($bakPath, $destPath)
+            }
+            throw
+        }
+        $appliedFiles.Add([PSCustomObject]@{ Dest = $destPath; Bak = $bakPath; HadOld = $hadOld })
+    }
+    $committed = $true
+} catch {
+    for ($i = $appliedFiles.Count - 1; $i -ge 0; $i--) {
+        $item = $appliedFiles[$i]
+        try { if ([IO.File]::Exists($item.Dest)) { [IO.File]::Delete($item.Dest) } } catch {}
+        try {
+            if ($item.HadOld -and [IO.File]::Exists($item.Bak)) {
+                [IO.File]::Move($item.Bak, $item.Dest)
+            }
+        } catch {}
+    }
+    for ($i = $createdDirs.Count - 1; $i -ge 0; $i--) {
+        $d = $createdDirs[$i]
+        try {
+            if ([IO.Directory]::Exists($d) -and ([IO.Directory]::GetFileSystemEntries($d).Length -eq 0)) {
+                [IO.Directory]::Delete($d)
+            }
+        } catch {}
+    }
+    throw
+} finally {
+    if ([IO.Directory]::Exists($stageRoot)) {
+        try { [IO.Directory]::Delete($stageRoot, $true) } catch {}
+    }
+    if ($committed -and [IO.Directory]::Exists($backupRoot)) {
+        try { [IO.Directory]::Delete($backupRoot, $true) } catch {}
+    } elseif (-not $committed -and [IO.Directory]::Exists($backupRoot)) {
+        try {
+            if ([IO.Directory]::GetFileSystemEntries($backupRoot).Length -eq 0) {
+                [IO.Directory]::Delete($backupRoot, $true)
+            }
+        } catch {}
+    }
+}
 )");
     return run_powershell(script, env, nullptr, error);
 }

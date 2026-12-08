@@ -173,10 +173,12 @@ class InstanceBootstrapReceiver internal constructor(
             val isAvailable = enabled() && link != null && authority.available(connection)
             val cur = state.value
             if (!active && cur.phase in setOf("failed", "interrupted", "cancelled")) {
-                val samePeerResumable = cur.phase == "interrupted" &&
-                    cur.jobId.isNotEmpty() &&
+                val persistedJob = if (cur.jobId.isNotEmpty()) runCatching { store.job(cur.jobId) }.getOrNull() else null
+                val samePeerResumable = persistedJob != null &&
                     cur.verifiedBytes > 0L &&
-                    runCatching { store.job(cur.jobId)?.scope?.peer == transport.peerId }.getOrDefault(false)
+                    persistedJob.scope.peer == transport.peerId &&
+                    persistedJob.completionAttempt.isEmpty() &&
+                    persistedJob.state !in setOf("ready_for_import", "completion_pending")
                 if (samePeerResumable) {
                     state.value = cur.copy(
                         available = isAvailable,

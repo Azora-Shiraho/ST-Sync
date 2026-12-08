@@ -2295,7 +2295,17 @@ void InstallPage::startArchiveImport() {
                 m_pathEdit->setFocus();
                 return;
             }
-            targetDir = QDir(activeInfo.instanceDir).filePath(QStringLiteral("data"));
+            const TavernInstance* active = m_profile.active_instance();
+            if (active != nullptr && !active->data_relative_path.empty() &&
+                !m_profile.data_space_root.empty()) {
+                targetDir = QDir::cleanPath(
+                    QDir(QString::fromUtf8(m_profile.data_space_root.data(),
+                                           static_cast<qsizetype>(m_profile.data_space_root.size())))
+                        .filePath(QString::fromUtf8(active->data_relative_path.data(),
+                                                    static_cast<qsizetype>(active->data_relative_path.size()))));
+            } else {
+                targetDir = QDir(activeInfo.instanceDir).filePath(QStringLiteral("data"));
+            }
         } else if (QFileInfo::exists(QDir(targetDir).filePath(QStringLiteral("server.js")))) {
             targetDir = QDir(targetDir).filePath(QStringLiteral("data"));
         }
