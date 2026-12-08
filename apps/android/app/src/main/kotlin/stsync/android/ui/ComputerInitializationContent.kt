@@ -40,6 +40,7 @@ import stsync.android.InstanceBootstrapStore
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** UI confirmation selects an authenticated scope; the desktop still approves its instance. */
@@ -99,6 +100,12 @@ fun ComputerInitializationContent(
     // Scope discovery is read-only and automatic after a trusted connection.
     LaunchedEffect(status.connectedPeer, available, busy) {
         if (available && !busy && selected == null) onRefreshSource()
+    }
+    LaunchedEffect(submitted) {
+        if (submitted.isNotEmpty()) {
+            delay(5000)
+            submitted = ""
+        }
     }
     LaunchedEffect(live.jobId, live.phase, live.detail) {
         submitted = ""
@@ -262,7 +269,12 @@ fun ComputerInitializationContent(
 
         val hasRecoverableFailure = live.jobId.isNotEmpty() && !busy &&
             live.phase in setOf("interrupted", "cancelled", "failed")
-        val needsReconnect = !connected || !available
+        val connectionBroken = !connected || !available ||
+            (hasRecoverableFailure && (
+                live.detail.contains("ST-E2004", ignoreCase = true) ||
+                    live.detail.contains("重新连接")
+                ))
+        val needsReconnect = connectionBroken
 
         if (!showPersistedReady && !busy && live.phase != "ready_for_import" && !hasRecoverableFailure) {
             GlassPrimaryButton(
@@ -440,10 +452,14 @@ fun ComputerInitializationContent(
                     GlassSecondaryButton("取消接收", onClick = { node.bootstrap.cancel() }, modifier = Modifier.fillMaxWidth())
                 }
                 if (!busy && live.phase in setOf("interrupted", "cancelled", "failed")) {
-                    if (!available || !connected) {
+                    if (connectionBroken) {
                         GlassPrimaryButton(
                             text = "重新连接电脑",
-                            onClick = onOpenDevices,
+                            onClick = {
+                                submitted = ""
+                                node.close()
+                                onOpenDevices()
+                            },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {

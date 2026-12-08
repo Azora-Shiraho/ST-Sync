@@ -258,7 +258,7 @@ class MainActivity : ComponentActivity() {
                                         "computer-init" -> stsync.android.ui.EmbeddedSettingsPage(
                                             node = node,
                                             operations = tavernOperations,
-                                            onOpenDevices = { pop(deviceStack) },
+                                            onOpenDevices = { showConnectSheet = true },
                                             onBack = { pop(deviceStack) },
                                             initialPage = "computer",
                                         )

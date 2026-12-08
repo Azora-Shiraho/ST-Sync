@@ -59,10 +59,15 @@ fun DeviceDetailPage(
     var aliasDraft by remember { mutableStateOf("") }
     var shareError by remember { mutableStateOf<String?>(null) }
     var shareBusy by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var phoneHasTavern by remember { mutableStateOf(false) }
     var syncRequestBusy by remember { mutableStateOf(false) }
     var syncRequestFeedback by remember { mutableStateOf("") }
     androidx.compose.runtime.LaunchedEffect(connected) {
         if (!connected) syncRequestFeedback = ""
+        phoneHasTavern = withContext(Dispatchers.IO) {
+            runCatching { stsync.android.EmbeddedHost.snapshot(context.applicationContext).managed }.getOrDefault(false)
+        }
     }
     val displayName = remember(status.sharesRevision, peer) { node.peerName(peer) }
 
@@ -144,7 +149,7 @@ fun DeviceDetailPage(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (connected && PairedWholeEndpoint.LIVE) {
+                if (connected && PairedWholeEndpoint.LIVE && phoneHasTavern) {
                     GlassPrimaryButton(
                         text = if (syncRequestBusy) "请求中…" else "发起同步",
                         enabled = !syncRequestBusy,
@@ -171,6 +176,13 @@ fun DeviceDetailPage(
                         modifier = Modifier.weight(1f),
                     )
                 }
+            }
+            if (connected && !phoneHasTavern) {
+                Text(
+                    text = "手机尚未初始化酒馆，请先「从电脑迁移」或在主页完成配置后再发起同步。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                )
             }
             if (connected && syncRequestFeedback.isNotEmpty()) {
                 Text(

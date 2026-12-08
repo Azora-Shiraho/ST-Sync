@@ -90,14 +90,18 @@ fun DevicePage(
     var syncRequestBusy by remember { mutableStateOf(false) }
     var syncRequestFeedback by remember { mutableStateOf("") }
 
+    val context = LocalContext.current
+    var phoneHasTavern by remember { mutableStateOf(false) }
     val confirming = status.pendingPeer.isNotEmpty()
     val connected = status.connectedPeer.isNotEmpty()
     LaunchedEffect(connected, status.connectedPeer) {
         if (!connected) syncRequestFeedback = ""
+        phoneHasTavern = withContext(Dispatchers.IO) {
+            runCatching { stsync.android.EmbeddedHost.snapshot(context.applicationContext).managed }.getOrDefault(false)
+        }
     }
     val waitingForConnection = status.port > 0 && !status.preparing && !connected && !confirming
     val addresses = rememberConnectionAddresses(if (waitingForConnection) status.port else 0)
-    val context = LocalContext.current
     val (statusText, statusTone, summary) = when {
         confirming -> Triple("等待确认", StatusTone.Waiting, "核对两端确认码")
         status.preparing -> Triple("准备中", StatusTone.Waiting, "")
@@ -235,10 +239,10 @@ fun DevicePage(
                     if (PairedWholeEndpoint.LIVE) {
                         GlassPrimaryButton(
                             text = if (syncRequestBusy) "请求中…" else "发起同步",
-                            enabled = !syncRequestBusy,
+                            enabled = phoneHasTavern && !syncRequestBusy,
                             onClick = {
                                 val targetPeer = status.connectedPeer
-                                if (targetPeer.isEmpty() || syncRequestBusy) return@GlassPrimaryButton
+                                if (!phoneHasTavern || targetPeer.isEmpty() || syncRequestBusy) return@GlassPrimaryButton
                                 syncRequestBusy = true
                                 syncRequestFeedback = ""
                                 scope.launch {
@@ -276,7 +280,13 @@ fun DevicePage(
                     )
                 }
             }
-            if (connected && syncRequestFeedback.isNotEmpty()) {
+            if (connected && PairedWholeEndpoint.LIVE && !phoneHasTavern) {
+                Text(
+                    text = "手机尚未初始化酒馆，请先在「主页」完成配置或从电脑迁移。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                )
+            } else if (connected && syncRequestFeedback.isNotEmpty()) {
                 Text(
                     text = syncRequestFeedback,
                     style = MaterialTheme.typography.bodySmall,
