@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
+#include <QStackedWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
@@ -195,8 +196,8 @@ private:
 
 class ModalSheet::TransitionProxy final : public QWidget {
 public:
-    TransitionProxy(const QPixmap& snapshot, const QRect& targetRect, QWidget* parent)
-        : QWidget(parent), m_snapshot(snapshot), m_targetRect(targetRect) {
+    TransitionProxy(const QPixmap& snapshot, const QRect& targetRect, SheetLayer layer, QWidget* parent)
+        : QWidget(parent), m_snapshot(snapshot), m_targetRect(targetRect), m_layer(layer) {
         setAttribute(Qt::WA_TransparentForMouseEvents, true);
         setAttribute(Qt::WA_TranslucentBackground, true);
         setGeometry(parent->rect());
@@ -207,8 +208,9 @@ public:
         });
     }
 
-    void start(double from, double to, int durationMs, QEasingCurve::Type curve,
+    void start(double from, double to, int durationMs, QEasingCurve::Type curve, bool entering,
                std::function<void()> onDone) {
+        m_entering = entering;
         m_onDone = std::move(onDone);
         m_anim->stop();
         m_anim->disconnect(this);
@@ -242,8 +244,19 @@ protected:
     void paintEvent(QPaintEvent*) override {
         if (m_snapshot.isNull() || m_targetRect.isEmpty()) return;
         const double p = std::clamp(m_progress, 0.0, 1.0);
-        const double dy = (1.0 - p) * Theme::instance().scaled(12.0);
-        const double scale = 0.985 + 0.015 * p;
+        const Theme& theme = Theme::instance();
+
+        // InfoSheet: gentle airy float-down ("飘落") from slightly above on enter, soft drift down on exit.
+        // TaskSheet: crisp grounded lift-in from slightly below on enter, clean settle down on exit.
+        double dy = 0.0;
+        double scale = 1.0;
+        if (m_layer == SheetLayer::kInfo) {
+            dy = m_entering ? -theme.scaled(18.0) * (1.0 - p) : theme.scaled(8.0) * (1.0 - p);
+            scale = m_entering ? (0.975 + 0.025 * p) : (0.985 + 0.015 * p);
+        } else {
+            dy = m_entering ? theme.scaled(14.0) * (1.0 - p) : theme.scaled(10.0) * (1.0 - p);
+            scale = m_entering ? (0.970 + 0.030 * p) : (0.980 + 0.020 * p);
+        }
 
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
@@ -261,6 +274,8 @@ protected:
 private:
     QPixmap m_snapshot;
     QRect m_targetRect;
+    SheetLayer m_layer = SheetLayer::kTask;
+    bool m_entering = true;
     QVariantAnimation* m_anim = nullptr;
     double m_progress = 0.0;
     std::function<void()> m_onDone;
@@ -677,8 +692,9 @@ void ModalSheet::beginEnter(OverlayHost* host) {
         m_proxy->stopQuietly();
         m_proxy->deleteLater();
     }
-    m_proxy = new TransitionProxy(snap, targetRect, this);
-    m_proxy->start(0.0, 1.0, 180, QEasingCurve::OutCubic, [this] {
+    m_proxy = new TransitionProxy(snap, targetRect, m_layer, this);
+    const int enterMs = (m_layer == SheetLayer::kInfo) ? 220 : 200;
+    m_proxy->start(0.0, 1.0, enterMs, QEasingCurve::OutCubic, true, [this] {
         if (m_state == State::kEntering) {
             finishEnter();
         }
@@ -719,7 +735,7 @@ void ModalSheet::beginExit() {
         startProgress = m_proxy->progress();
         m_proxy->stopQuietly();
         m_proxy->start(startProgress, 0.0, std::max(60, static_cast<int>(130 * startProgress)),
-                       QEasingCurve::InCubic, [this] {
+                       QEasingCurve::InCubic, false, [this] {
                            if (m_state == State::kExiting) {
                                finishExit();
                            }
@@ -729,8 +745,8 @@ void ModalSheet::beginExit() {
 
     snap = m_card->grab();
     m_card->hide();
-    m_proxy = new TransitionProxy(snap, targetRect, this);
-    m_proxy->start(1.0, 0.0, 130, QEasingCurve::InCubic, [this] {
+    m_proxy = new TransitionProxy(snap, targetRect, m_layer, this);
+    m_proxy->start(1.0, 0.0, 130, QEasingCurve::InCubic, false, [this] {
         if (m_state == State::kExiting) {
             finishExit();
         }
@@ -816,8 +832,10 @@ void ModalSheet::syncCardGeometry() {
 void ModalSheet::resizeEvent(QResizeEvent* event) {
     QWidget::resizeEvent(event);
     if (m_proxy && m_state == State::kEntering) {
-        // Settle immediately on resize to avoid mismatched snapshot dimensions.
-        finishEnter();
+        // Only settle if the host actually changed dimensions; ignore the initial show() resize event!
+        if (m_proxy->size() != size()) {
+            finishEnter();
+        }
         return;
     }
     syncCardGeometry();
@@ -1182,6 +1200,135 @@ void TaskSheet::handleEscape() {
     } else {
         closeSheet(SheetResult::kRejected);
     }
+}
+
+// ---------------------------------------------------------------------------
+// PageTransitionOverlay & animateStackedSwitch
+// ---------------------------------------------------------------------------
+
+namespace {
+
+class PageTransitionOverlay final : public QWidget {
+public:
+    PageTransitionOverlay(const QPixmap& fromSnap, const QPixmap& toSnap,
+                          PageTransition transition, QWidget* parent)
+        : QWidget(parent), m_from(fromSnap), m_to(toSnap), m_transition(transition) {
+        setObjectName(QStringLiteral("stsyncPageTransitionOverlay"));
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setGeometry(parent->rect());
+        raise();
+        show();
+
+        const int durationMs = (transition == PageTransition::kTabFade) ? 150 : 210;
+        m_anim = new QVariantAnimation(this);
+        m_anim->setDuration(durationMs);
+        m_anim->setStartValue(0.0);
+        m_anim->setEndValue(1.0);
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
+            m_progress = v.toDouble();
+            if (parentWidget() != nullptr && geometry() != parentWidget()->rect()) {
+                m_anim->stop();
+                hide();
+                deleteLater();
+                return;
+            }
+            update();
+        });
+        connect(m_anim, &QVariantAnimation::finished, this, [this] {
+            hide();
+            deleteLater();
+        });
+        m_anim->start();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        painter.fillRect(rect(), theme.tokens().window);
+
+        const double p = std::clamp(m_progress, 0.0, 1.0);
+        if (m_transition == PageTransition::kTabFade) {
+            // Lateral peer switch: gentle cross-fade + subtle vertical settle.
+            if (!m_from.isNull()) {
+                painter.save();
+                painter.setOpacity(std::max(0.0, 1.0 - p * 1.25));
+                painter.drawPixmap(QPointF(0.0, 0.0), m_from);
+                painter.restore();
+            }
+            if (!m_to.isNull()) {
+                painter.save();
+                painter.setOpacity(p);
+                const double dy = theme.scaled(10.0) * (1.0 - p);
+                painter.drawPixmap(QPointF(0.0, dy), m_to);
+                painter.restore();
+            }
+            return;
+        }
+
+        // Hierarchical drill-in (push) / back (pop): directional horizontal slide.
+        const double dir = (m_transition == PageTransition::kDrillPush) ? 1.0 : -1.0;
+        const double outX = -dir * theme.scaled(28.0) * p;
+        const double inX = dir * theme.scaled(44.0) * (1.0 - p);
+
+        if (!m_from.isNull()) {
+            painter.save();
+            painter.setOpacity(std::max(0.0, 1.0 - p * 1.15));
+            painter.drawPixmap(QPointF(outX, 0.0), m_from);
+            painter.restore();
+        }
+        if (!m_to.isNull()) {
+            painter.save();
+            painter.setOpacity(0.25 + 0.75 * p);
+            painter.drawPixmap(QPointF(inX, 0.0), m_to);
+            painter.restore();
+        }
+    }
+
+private:
+    QPixmap m_from;
+    QPixmap m_to;
+    PageTransition m_transition;
+    QVariantAnimation* m_anim = nullptr;
+    double m_progress = 0.0;
+};
+
+}  // namespace
+
+void animateStackedSwitch(QStackedWidget* stack, QWidget* target, PageTransition transition) {
+    if (stack == nullptr || target == nullptr) return;
+    const int idx = stack->indexOf(target);
+    if (idx >= 0) {
+        animateStackedSwitch(stack, idx, transition);
+    }
+}
+
+void animateStackedSwitch(QStackedWidget* stack, int targetIndex, PageTransition transition) {
+    if (stack == nullptr || targetIndex < 0 || targetIndex >= stack->count()) return;
+    if (stack->currentIndex() == targetIndex) return;
+
+    for (QWidget* old : stack->findChildren<QWidget*>(
+             QStringLiteral("stsyncPageTransitionOverlay"), Qt::FindDirectChildrenOnly)) {
+        old->hide();
+        old->deleteLater();
+    }
+
+    if (!stack->isVisible() || Theme::instance().reduceMotion() || stack->width() < 80 || stack->height() < 80) {
+        stack->setCurrentIndex(targetIndex);
+        return;
+    }
+
+    const QPixmap fromSnap = stack->grab();
+    stack->setCurrentIndex(targetIndex);
+    if (QWidget* nextWidget = stack->currentWidget()) {
+        if (QLayout* lay = nextWidget->layout()) {
+            lay->activate();
+        }
+    }
+    const QPixmap toSnap = stack->grab();
+    new PageTransitionOverlay(fromSnap, toSnap, transition, stack);
 }
 
 }  // namespace stsync::desktop

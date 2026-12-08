@@ -43,6 +43,7 @@
 #include "engine/scope_names.hpp"
 #include "engine/toolchain.hpp"
 #include "app/spring.hpp"
+#include "widgets/modal_sheet.hpp"
 #include "widgets/toast_host.hpp"
 #include "stsync/core/sha256.hpp"
 #include "stsync/core/utf8.hpp"
@@ -665,7 +666,11 @@ void SettingsPage::openCategory(const QString& key) {
             refreshLocalBackups();
         }
         if (m_stack != nullptr) {
-            m_stack->setCurrentWidget(target);
+            QWidget* cur = m_stack->currentWidget();
+            const bool popping = (cur == m_categoryPages.value(QStringLiteral("licenses"), nullptr) &&
+                                  key == QLatin1String("about"));
+            animateStackedSwitch(m_stack, target,
+                                 popping ? PageTransition::kDrillPop : PageTransition::kDrillPush);
         }
         return;
     }
@@ -674,7 +679,7 @@ void SettingsPage::openCategory(const QString& key) {
 
 void SettingsPage::showRoot() {
     if (m_stack != nullptr && m_rootPage != nullptr) {
-        m_stack->setCurrentWidget(m_rootPage);
+        animateStackedSwitch(m_stack, m_rootPage, PageTransition::kDrillPop);
     }
 }
 

@@ -1090,7 +1090,15 @@ void MainWindow::switchToPage(int index, bool animate) {
         m_pageEffect = nullptr;
         m_toolbar->titleSurface()->setGraphicsEffect(nullptr);
     }
-    m_stack->setCurrentIndex(index);
+    const int prevIndex = m_stack->currentIndex();
+    if (animate && animationEnabled() && prevIndex != index) {
+        const PageTransition tr = (prevIndex == 3 && index == 4) ? PageTransition::kDrillPush
+                                : (prevIndex == 4 && index == 3) ? PageTransition::kDrillPop
+                                                                 : PageTransition::kTabFade;
+        animateStackedSwitch(m_stack, index, tr);
+    } else {
+        m_stack->setCurrentIndex(index);
+    }
     applyPageContext(index);
     // Paint the new page before scheduling any activation work. Never make it
     // completely transparent while a page is preparing its content.

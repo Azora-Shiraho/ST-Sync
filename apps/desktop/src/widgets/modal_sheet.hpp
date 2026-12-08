@@ -12,6 +12,7 @@
 class QVBoxLayout;
 class QHBoxLayout;
 class QScrollArea;
+class QStackedWidget;
 class QVariantAnimation;
 
 namespace stsync::desktop {
@@ -306,5 +307,17 @@ private:
     std::function<bool()> m_onApply;
     std::function<bool()> m_onOk;
 };
+
+// Standardized page navigation transitions (strictly respects Theme::reduceMotion()).
+// - kTabFade: lateral peer tab switch (crisp cross-fade + subtle vertical settle)
+// - kDrillPush / kDrillPop: hierarchical subpage enter / back (directional slide)
+enum class PageTransition {
+    kTabFade,
+    kDrillPush,
+    kDrillPop,
+};
+
+void animateStackedSwitch(QStackedWidget* stack, QWidget* target, PageTransition transition);
+void animateStackedSwitch(QStackedWidget* stack, int targetIndex, PageTransition transition);
 
 }  // namespace stsync::desktop

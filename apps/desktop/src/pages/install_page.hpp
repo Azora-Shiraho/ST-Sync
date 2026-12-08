@@ -222,11 +222,13 @@ private:
     QWidget* m_lockedCard = nullptr;
     Label* m_lockedTitle = nullptr;
     Label* m_lockedSubtitle = nullptr;
+    QWidget* m_lockedPathRow = nullptr;
     Label* m_lockedPathValue = nullptr;
     Label* m_lockedNetworkValue = nullptr;
+    std::function<void(const QString&)> m_setNetworkTrailing;
     Button* m_updateButton = nullptr;
-    Button* m_createBackupButton = nullptr;
-    Button* m_reconfigureButton = nullptr;
+    QAbstractButton* m_createBackupButton = nullptr;
+    QAbstractButton* m_reconfigureButton = nullptr;
     Button* m_lockedCancelButton = nullptr;
 
     QWidget* m_reconfigureCard = nullptr;

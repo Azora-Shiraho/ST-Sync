@@ -256,6 +256,18 @@ public:
         });
     }
 
+    void setInline(bool inlineRow) {
+        m_inline = inlineRow;
+        updateMetrics();
+        update();
+    }
+
+    void setTrailingText(const QString& text) {
+        if (m_trailingText == text) return;
+        m_trailingText = text;
+        update();
+    }
+
 protected:
     void enterEvent(QEnterEvent* event) override {
         m_hovered = true;
@@ -299,30 +311,37 @@ protected:
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing, true);
 
-        const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
-        const double radius = theme.scaled(12.0);
+        const QRectF r = m_inline ? QRectF(rect()).adjusted(0.0, 2.0, 0.0, -2.0)
+                                  : QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
+        const double radius = theme.scaled(m_inline ? 10.0 : 12.0);
         const bool isDark = theme.isDark();
         const double hoverVal = theme.reduceMotion() ? (m_hovered ? 1.0 : 0.0) : m_hoverSpring->value();
         const double pressVal = theme.reduceMotion() ? (isDown() ? 1.0 : 0.0) : m_pressSpring->value();
 
-        QColor bg = t.surface;
-        if (isDown()) {
-            bg = t.pressed;
-        } else if (m_hovered) {
-            bg = t.neutralSoft;
+        if (!m_inline) {
+            QColor bg = t.surface;
+            if (isDown()) {
+                bg = t.pressed;
+            } else if (m_hovered) {
+                bg = t.neutralSoft;
+            }
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(bg);
+            painter.drawRoundedRect(r, radius, radius);
+
+            QPen borderPen(hasFocus() ? t.focus : (m_hovered ? t.borderStrong : t.border));
+            borderPen.setWidthF(hasFocus() ? t.focusRingWidth : 1.0);
+            painter.setPen(borderPen);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawRoundedRect(r, radius, radius);
+        } else if (isDown() || m_hovered || hasFocus()) {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(isDown() ? t.pressed : t.hover);
+            painter.drawRoundedRect(r, radius, radius);
         }
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(bg);
-        painter.drawRoundedRect(r, radius, radius);
 
-        QPen borderPen(hasFocus() ? t.focus : (m_hovered ? t.borderStrong : t.border));
-        borderPen.setWidthF(hasFocus() ? t.focusRingWidth : 1.0);
-        painter.setPen(borderPen);
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRoundedRect(r, radius, radius);
-
-        const double padX = theme.scaled(16.0);
-        const double badgeSize = theme.scaled(36.0);
+        const double padX = theme.scaled(m_inline ? 8.0 : 16.0);
+        const double badgeSize = theme.scaled(m_inline ? 34.0 : 36.0);
         const QRectF badgeRect(r.left() + padX, r.center().y() - badgeSize / 2.0, badgeSize, badgeSize);
         QColor badgeBg = t.accent;
         const double clampedHover = std::clamp(hoverVal, 0.0, 1.0);
@@ -333,7 +352,7 @@ protected:
         painter.setBrush(badgeBg);
         painter.drawRoundedRect(badgeRect, theme.scaled(9.0), theme.scaled(9.0));
 
-        paintAnimatedIcon(painter, m_icon, badgeRect.center(), theme.scaled(18.0), t.accent,
+        paintAnimatedIcon(painter, m_icon, badgeRect.center(), theme.scaled(17.0), t.accent,
                           hoverVal, pressVal, theme.reduceMotion(), 0.0);
 
         const double rightIconSize = theme.scaled(15.0);
@@ -342,47 +361,65 @@ protected:
                           m_hovered ? t.accent : t.textSecondary,
                           hoverVal, 0.0, theme.reduceMotion(), 0.0);
 
+        double textRight = rightCenter.x() - rightIconSize / 2.0 - theme.scaled(10.0);
+        if (!m_trailingText.isEmpty()) {
+            const QFont trailFont = theme.fontCaption();
+            const QFontMetricsF trailFm(trailFont);
+            const double trailW = std::min(static_cast<double>(theme.scaled(180.0)),
+                                           trailFm.horizontalAdvance(m_trailingText) + 4.0);
+            const QRectF trailRect(textRight - trailW, r.top(), trailW, r.height());
+            painter.setFont(trailFont);
+            painter.setPen(t.textSecondary);
+            painter.drawText(trailRect, Qt::AlignRight | Qt::AlignVCenter,
+                             trailFm.elidedText(m_trailingText, Qt::ElideRight, trailW));
+            textRight = trailRect.left() - theme.scaled(12.0);
+        }
+
         const double textLeft = badgeRect.right() + theme.scaled(14.0);
-        const double textRight = rightCenter.x() - rightIconSize / 2.0 - theme.scaled(10.0);
         const double textW = std::max(0.0, textRight - textLeft);
 
         QFont titleFont = theme.fontBody();
-        titleFont.setWeight(QFont::DemiBold);
+        titleFont.setWeight(m_inline ? QFont::Medium : QFont::DemiBold);
         const QFont subFont = theme.fontCaption();
         const QFontMetricsF titleFm(titleFont);
         const QFontMetricsF subFm(subFont);
         const double lineGap = theme.scaled(2.0);
-        const double totalH = titleFm.height() + lineGap + subFm.height();
+        const double totalH = titleFm.height() + (m_caption.isEmpty() ? 0.0 : (lineGap + subFm.height()));
         const double textTop = r.center().y() - totalH / 2.0;
 
         painter.setFont(titleFont);
-        painter.setPen(t.textPrimary);
+        painter.setPen(isEnabled() ? t.textPrimary : t.textDisabled);
         painter.drawText(QRectF(textLeft, textTop, textW, titleFm.height()),
                          Qt::AlignLeft | Qt::AlignVCenter,
                          titleFm.elidedText(text(), Qt::ElideRight, textW));
 
-        painter.setFont(subFont);
-        painter.setPen(t.textSecondary);
-        painter.drawText(QRectF(textLeft, textTop + titleFm.height() + lineGap, textW, subFm.height()),
-                         Qt::AlignLeft | Qt::AlignVCenter,
-                         subFm.elidedText(m_caption, Qt::ElideRight, textW));
+        if (!m_caption.isEmpty()) {
+            painter.setFont(subFont);
+            painter.setPen(t.textSecondary);
+            painter.drawText(QRectF(textLeft, textTop + titleFm.height() + lineGap, textW, subFm.height()),
+                             Qt::AlignLeft | Qt::AlignVCenter,
+                             subFm.elidedText(m_caption, Qt::ElideRight, textW));
+        }
     }
 
 private:
     void updateMetrics() {
         const Theme& theme = Theme::instance();
         QFont titleFont = theme.fontBody();
-        titleFont.setWeight(QFont::DemiBold);
+        titleFont.setWeight(m_inline ? QFont::Medium : QFont::DemiBold);
         const QFontMetricsF titleFm(titleFont);
         const QFontMetricsF subFm(theme.fontCaption());
-        const int h = std::max(theme.scaled(64.0),
-                               static_cast<int>(titleFm.height() + subFm.height()) + theme.scaled(24.0));
-        setFixedHeight(h);
+        const int baseH = m_inline ? theme.scaled(56.0) : theme.scaled(64.0);
+        const int textH = static_cast<int>(titleFm.height() + (m_caption.isEmpty() ? 0.0 : subFm.height())) +
+                          theme.scaled(m_inline ? 18.0 : 24.0);
+        setFixedHeight(std::max(baseH, textH));
         updateGeometry();
     }
 
     Icon m_icon;
     QString m_caption;
+    QString m_trailingText;
+    bool m_inline = false;
     bool m_hovered = false;
     SpringAnimator* m_hoverSpring = nullptr;
     SpringAnimator* m_pressSpring = nullptr;
@@ -436,7 +473,6 @@ InstallPage::InstallPage(QWidget* parent) : Page(parent) {
     auto* rootTitle = new Label(QStringLiteral("管理"), TextRole::kTitle, container);
     content->insertWidget(qMax(0, content->count() - 1), rootTitle);
 
-    buildConfigEntryCard(container, content);
     buildLockedCard(container, content);
     buildReconfigureCard(container, content);
     buildRuntimeCard(container, content);
@@ -487,7 +523,7 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
     rowsLayout->setContentsMargins(0, theme.scaled(4.0), 0, 0);
     rowsLayout->setSpacing(theme.scaled(10.0));
 
-    auto addToolRow = [&](const QString& name, Label** detailOut) {
+    auto addToolRow = [&](const QString& name, Label** detailOut) -> QWidget* {
         auto* row = new QWidget(rowsBox);
         auto* rowLayout = new QHBoxLayout(row);
         rowLayout->setContentsMargins(0, 0, 0, 0);
@@ -505,7 +541,9 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
         (*detailOut)->setWordWrap(true);
         rowLayout->addWidget(*detailOut, 1, Qt::AlignVCenter);
         rowsLayout->addWidget(row);
+        return row;
     };
+    m_lockedPathRow = addToolRow(QStringLiteral("安装目录"), &m_lockedPathValue);
     addToolRow(QStringLiteral("Node.js"), &m_nodePath);
     addToolRow(QStringLiteral("Git"), &m_gitPath);
     addToolRow(QStringLiteral("默认安装目录"), &m_defaultInstallDirValue);
@@ -576,77 +614,58 @@ void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {
     m_updateButton->setCompact(true);
     connect(m_updateButton, &QAbstractButton::clicked, this, &InstallPage::startLockedUpdate);
     headerRowLayout->addWidget(m_updateButton, 0, Qt::AlignVCenter);
-    body->addWidget(headerRow);
 
-    body->addWidget(new Divider(card));
-
-    const int labelWidth = theme.scaled(96.0);
-    auto* metaBox = new QWidget(card);
-    auto* metaLayout = new QVBoxLayout(metaBox);
-    metaLayout->setContentsMargins(0, theme.scaled(2.0), 0, theme.scaled(2.0));
-    metaLayout->setSpacing(theme.scaled(8.0));
-
-    auto addKvRow = [&](const QString& key, QWidget* valueWidget, QWidget* trailing = nullptr) {
-        auto* row = new QWidget(metaBox);
-        auto* rowLayout = new QHBoxLayout(row);
-        rowLayout->setContentsMargins(0, 0, 0, 0);
-        rowLayout->setSpacing(theme.scaled(t.spaceMd));
-        auto* keyLbl = new Label(key, TextRole::kSecondary, row);
-        keyLbl->setFixedWidth(labelWidth);
-        rowLayout->addWidget(keyLbl, 0, Qt::AlignVCenter);
-        valueWidget->setParent(row);
-        rowLayout->addWidget(valueWidget, 1, Qt::AlignVCenter);
-        if (trailing != nullptr) {
-            trailing->setParent(row);
-            rowLayout->addWidget(trailing, 0, Qt::AlignVCenter);
-        }
-        metaLayout->addWidget(row);
-    };
-
-    m_lockedPathValue = new Label(QString(), TextRole::kCaption, metaBox);
-    m_lockedPathValue->setSelectable(true);
-    m_lockedPathValue->setWordWrap(true);
-    addKvRow(QStringLiteral("安装目录"), m_lockedPathValue);
-
-    m_lockedNetworkValue = new Label(QString(), TextRole::kCaption, metaBox);
-    auto* netBtn = new Button(QStringLiteral("网络设置"), metaBox);
-    netBtn->setVariant(Button::Variant::kGhost);
-    netBtn->setIcon(Icon::kArrowRight);
-    netBtn->setCompact(true);
-    connect(netBtn, &QAbstractButton::clicked, this, &InstallPage::networkSettingsRequested);
-    addKvRow(QStringLiteral("网络与镜像"), m_lockedNetworkValue, netBtn);
-
-    body->addWidget(metaBox);
-    body->addWidget(new Divider(card));
-
-    auto* actions = new QWidget(card);
-    auto* actionsLayout = new FlowLayout(actions);
-    actionsLayout->setContentsMargins(0, 0, 0, 0);
-    actionsLayout->setSpacing(theme.scaled(t.spaceSm));
-
-    m_createBackupButton = new Button(QStringLiteral("创建备份"), actions);
-    m_createBackupButton->setVariant(Button::Variant::kSecondary);
-    m_createBackupButton->setIcon(Icon::kPackage);
-    m_createBackupButton->setCompact(true);
-    connect(m_createBackupButton, &QAbstractButton::clicked, this, &InstallPage::beginCreateBackup);
-
-    m_reconfigureButton = new Button(QStringLiteral("更换或重装…"), actions);
-    m_reconfigureButton->setVariant(Button::Variant::kSecondary);
-    m_reconfigureButton->setIcon(Icon::kFolder);
-    m_reconfigureButton->setCompact(true);
-    connect(m_reconfigureButton, &QAbstractButton::clicked, this, &InstallPage::replaceTavernRequested);
-
-    m_lockedCancelButton = new Button(QStringLiteral("取消任务"), actions);
+    m_lockedCancelButton = new Button(QStringLiteral("取消任务"), headerRow);
     m_lockedCancelButton->setVariant(Button::Variant::kSecondary);
     m_lockedCancelButton->setIcon(Icon::kClose);
     m_lockedCancelButton->setCompact(true);
     m_lockedCancelButton->hide();
     connect(m_lockedCancelButton, &QAbstractButton::clicked, this, &InstallPage::cancelInstall);
+    headerRowLayout->addWidget(m_lockedCancelButton, 0, Qt::AlignVCenter);
+    body->addWidget(headerRow);
 
-    actionsLayout->addWidget(m_createBackupButton);
-    actionsLayout->addWidget(m_reconfigureButton);
-    actionsLayout->addWidget(m_lockedCancelButton);
-    body->addWidget(actions);
+    body->addWidget(new Divider(card));
+
+    auto* rowsCol = new QVBoxLayout();
+    rowsCol->setContentsMargins(0, 0, 0, 0);
+    rowsCol->setSpacing(0);
+
+    auto* cfgRow = new ManageEntryRow(
+        Icon::kSliders, QStringLiteral("酒馆配置（config.yaml）"),
+        QStringLiteral("端口、插件、访问安全、性能与自动备份"), card);
+    cfgRow->setInline(true);
+    cfgRow->setObjectName(QStringLiteral("manageTavernConfigEntry"));
+    connect(cfgRow, &QAbstractButton::clicked, this, &InstallPage::openConfigSubpage);
+    m_configEntryCard = cfgRow;
+    rowsCol->addWidget(cfgRow);
+    rowsCol->addWidget(new Divider(card));
+
+    auto* backupRow = new ManageEntryRow(
+        Icon::kPackage, QStringLiteral("创建备份"),
+        QStringLiteral("打包到本地备份库，可在设置中导出或删除"), card);
+    backupRow->setInline(true);
+    connect(backupRow, &QAbstractButton::clicked, this, &InstallPage::beginCreateBackup);
+    m_createBackupButton = backupRow;
+    rowsCol->addWidget(backupRow);
+    rowsCol->addWidget(new Divider(card));
+
+    auto* replaceRow = new ManageEntryRow(
+        Icon::kFolder, QStringLiteral("更换或重装酒馆"),
+        QStringLiteral("切换目录、在线下载或从备份包导入"), card);
+    replaceRow->setInline(true);
+    connect(replaceRow, &QAbstractButton::clicked, this, &InstallPage::replaceTavernRequested);
+    m_reconfigureButton = replaceRow;
+    rowsCol->addWidget(replaceRow);
+    rowsCol->addWidget(new Divider(card));
+
+    auto* netRow = new ManageEntryRow(
+        Icon::kDownload, QStringLiteral("网络与镜像"), QString(), card);
+    netRow->setInline(true);
+    connect(netRow, &QAbstractButton::clicked, this, &InstallPage::networkSettingsRequested);
+    m_setNetworkTrailing = [netRow](const QString& summary) { netRow->setTrailingText(summary); };
+    rowsCol->addWidget(netRow);
+
+    body->addLayout(rowsCol);
 
     content->insertWidget(qMax(0, content->count() - 1), card);
 }
@@ -1190,13 +1209,13 @@ void InstallPage::openConfigSubpage() {
         m_cfgRestartBanner->hide();
     }
     if (m_stack != nullptr && m_configView != nullptr) {
-        m_stack->setCurrentWidget(m_configView);
+        animateStackedSwitch(m_stack, m_configView, PageTransition::kDrillPush);
     }
 }
 
 void InstallPage::showRootView() {
     if (m_stack != nullptr && m_rootView != nullptr) {
-        m_stack->setCurrentWidget(m_rootView);
+        animateStackedSwitch(m_stack, m_rootView, PageTransition::kDrillPop);
     }
 }
 
@@ -2607,8 +2626,11 @@ void InstallPage::refresh() {
 
     m_lockedCard->setVisible(locked);
     m_reconfigureCard->setVisible(!locked);
+    if (m_lockedPathRow != nullptr) {
+        m_lockedPathRow->setVisible(hasActive);
+    }
     if (m_configEntryCard != nullptr) {
-        m_configEntryCard->setVisible(hasActive && !m_running);
+        m_configEntryCard->setEnabled(hasActive && !m_running);
     }
     if (!hasActive && m_stack != nullptr && m_rootView != nullptr && m_stack->currentWidget() == m_configView) {
         m_stack->setCurrentWidget(m_rootView);
@@ -2626,8 +2648,9 @@ void InstallPage::refresh() {
                 : (info.branch.isEmpty()
                        ? QStringLiteral("标准安装")
                        : QStringLiteral("标准安装（%1 分支）").arg(info.branch)));
-        m_lockedPathValue->setText(info.instanceDir);
-        m_lockedNetworkValue->setText(networkSummary);
+        if (m_lockedPathValue != nullptr) m_lockedPathValue->setText(info.instanceDir);
+        if (m_lockedNetworkValue != nullptr) m_lockedNetworkValue->setText(networkSummary);
+        if (m_setNetworkTrailing) m_setNetworkTrailing(networkSummary);
 
         m_updateButton->setText(m_running ? QStringLiteral("更新中…") : QStringLiteral("更新酒馆"));
         m_updateButton->setEnabled(!m_running);
@@ -2900,7 +2923,6 @@ void InstallPage::runCreateBackupFlow() {
 
         if (m_createBackupButton != nullptr) {
             m_createBackupButton->setEnabled(false);
-            m_createBackupButton->setSpinning(true);
         }
         auto* thread = QThread::create([this, pageGuard, snapshot, opts, fileName] {
             QString err;
@@ -2908,11 +2930,7 @@ void InstallPage::runCreateBackupFlow() {
             QMetaObject::invokeMethod(this, [this, pageGuard, ok, err, fileName] {
                 if (!pageGuard) return;
                 if (m_createBackupButton != nullptr) {
-                    m_createBackupButton->setSpinning(false);
                     m_createBackupButton->setEnabled(!m_running);
-                    m_createBackupButton->flashFeedback(
-                        ok ? Icon::kCheck : Icon::kAlert,
-                        ok ? Button::FeedbackTone::kSuccess : Button::FeedbackTone::kDanger, 1800);
                 }
                 if (ok) {
                     ToastHost::show(
