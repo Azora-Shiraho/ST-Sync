@@ -174,8 +174,14 @@ fun ComputerInitializationContent(
             val needsAttention = connected && (!peerSupportsBootstrap || !peerSupportsScope || live.waitingDesktopStop)
             ListRow(
                 title = if (connected) node.peerName(status.connectedPeer) else "尚未连接电脑",
-                subtitle = tavernSubtitle,
-                onClick = if (connected && selected == null && available && !busy && submitted.isEmpty()) onRefreshSource else null,
+                subtitle = tavernSubtitle ?: "点击连接或切换电脑",
+                onClick = if (busy) null else ({
+                    if (connected && selected == null && available && submitted.isEmpty()) {
+                        onRefreshSource()
+                    } else {
+                        onOpenDevices()
+                    }
+                }),
                 trailing = if (needsAttention) ({
                     StateChip(
                         text = when {
@@ -185,6 +191,8 @@ fun ComputerInitializationContent(
                         },
                         tone = StatusTone.Waiting,
                     )
+                }) else if (!busy) ({
+                    TrailingChevron()
                 }) else null,
             )
         }
@@ -252,11 +260,15 @@ fun ComputerInitializationContent(
             SetupNotice("无法开始", UserErrors.message(live.detail), warning = true)
         }
 
-        if (!showPersistedReady && !busy && live.phase != "ready_for_import") {
+        val hasRecoverableFailure = live.jobId.isNotEmpty() && !busy &&
+            live.phase in setOf("interrupted", "cancelled", "failed")
+        val needsReconnect = !connected || !available
+
+        if (!showPersistedReady && !busy && live.phase != "ready_for_import" && !hasRecoverableFailure) {
             GlassPrimaryButton(
-                text = if (!connected) "连接电脑" else "从电脑初始化",
-                onClick = { if (!connected) onOpenDevices() else startSync() },
-                enabled = !connected || (available && selected != null && submitted.isEmpty()),
+                text = if (needsReconnect) "连接电脑" else "从电脑初始化",
+                onClick = { if (needsReconnect) onOpenDevices() else startSync() },
+                enabled = needsReconnect || (available && selected != null && submitted.isEmpty()),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -428,12 +440,26 @@ fun ComputerInitializationContent(
                     GlassSecondaryButton("取消接收", onClick = { node.bootstrap.cancel() }, modifier = Modifier.fillMaxWidth())
                 }
                 if (!busy && live.phase in setOf("interrupted", "cancelled", "failed")) {
-                    GlassSecondaryButton(
-                        text = "重新核对并继续",
-                        onClick = { node.bootstrap.resume(live.jobId) },
-                        enabled = available && submitted.isEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    if (!available || !connected) {
+                        GlassPrimaryButton(
+                            text = "重新连接电脑",
+                            onClick = onOpenDevices,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        GlassPrimaryButton(
+                            text = "重新核对并继续",
+                            onClick = { node.bootstrap.resume(live.jobId) },
+                            enabled = submitted.isEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        GlassSecondaryButton(
+                            text = "重新发起初始化",
+                            onClick = { startSync() },
+                            enabled = selected != null && submitted.isEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         }
