@@ -1303,10 +1303,11 @@ void SetupDialog::openSourceSelection() {
 
 void SetupDialog::showSourceGuideIfNeeded(int branch) {
     if (!m_embeddedInSheet) return;
-    const QString key = branch == kExisting ? QStringLiteral("source_existing")
-                        : branch == kGithub ? QStringLiteral("source_github")
-                        : branch == kPeer   ? QStringLiteral("source_peer")
-                                            : QStringLiteral("source_archive");
+    const QString baseKey = branch == kExisting ? QStringLiteral("source_existing")
+                            : branch == kGithub ? QStringLiteral("source_github")
+                            : branch == kPeer   ? QStringLiteral("source_peer")
+                                                : QStringLiteral("source_archive");
+    const QString key = m_replaceMode ? (QStringLiteral("replace_") + baseKey) : baseKey;
     if (AppSettings::instance().isGuideDismissed(key)) {
         return;
     }
@@ -1363,6 +1364,14 @@ void SetupDialog::showSourceGuideIfNeeded(int branch) {
             {Icon::kCheck, QStringLiteral("还原后即可启动"),
              QStringLiteral("导入完成后自动激活新酒馆，原有数据不会丢失。")},
         };
+    }
+
+    if (m_replaceMode) {
+        tips.append({
+            Icon::kShield,
+            QStringLiteral("不会删除原有酒馆目录"),
+            QStringLiteral("切换只会更改 ST-Sync 的托管指向，原来的酒馆文件夹与聊天资料会完整保留在硬盘原处，随时可切回或手动清理。"),
+        });
     }
 
     InfoSheetConfig cfg;
@@ -1615,6 +1624,40 @@ void SetupDialog::validateAndDetect() {
         return;
     }
 
+    auto checkFreshTargetDirectory = [](const QString& dirPath, QString* errorOut) -> bool {
+        const QDir dir(dirPath);
+        if (!dir.exists()) return true;
+        auto looksLikeTavern = [](const QDir& candidate) {
+            return QFileInfo::exists(candidate.filePath(QStringLiteral("server.js"))) &&
+                   QFileInfo::exists(candidate.filePath(QStringLiteral("package.json")));
+        };
+        if (looksLikeTavern(dir) || looksLikeTavern(QDir(dir.filePath(QStringLiteral("SillyTavern"))))) {
+            if (errorOut != nullptr) {
+                *errorOut = QStringLiteral("该目录已存在酒馆，若要直接接管请返回选择「已有文件夹」，或换一个空目录。");
+            }
+            return false;
+        }
+        const QStringList subdirs = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString& sub : subdirs) {
+            const QDir child(dir.filePath(sub));
+            if (looksLikeTavern(child) || looksLikeTavern(QDir(child.filePath(QStringLiteral("SillyTavern"))))) {
+                if (errorOut != nullptr) {
+                    *errorOut = QStringLiteral("该目录已存在酒馆，若要直接接管请返回选择「已有文件夹」，或换一个空目录。");
+                }
+                return false;
+            }
+        }
+        const QStringList entries = dir.entryList(
+            QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
+        if (!entries.isEmpty()) {
+            if (errorOut != nullptr) {
+                *errorOut = QStringLiteral("目标目录不为空，请新建或选择一个空目录。");
+            }
+            return false;
+        }
+        return true;
+    };
+
     if (m_branch == kGithub) {
         QString path = m_githubPath->text().trimmed();
         if (path.isEmpty()) {
@@ -1629,7 +1672,15 @@ void SetupDialog::validateAndDetect() {
             updateNavigation();
             return;
         }
-        if (!info.exists()) {
+        if (info.exists()) {
+            QString targetErr;
+            if (!checkFreshTargetDirectory(path, &targetErr)) {
+                m_githubField->setError(targetErr);
+                m_githubPath->setFocus();
+                updateNavigation();
+                return;
+            }
+        } else {
             QDir().mkpath(path);
         }
         const QString parent = QFileInfo::exists(path) ? path : target.absolutePath();
@@ -1705,7 +1756,15 @@ void SetupDialog::validateAndDetect() {
             updateNavigation();
             return;
         }
-        if (!targetInfo.exists() && !QDir().mkpath(targetPath)) {
+        if (targetInfo.exists()) {
+            QString targetErr;
+            if (!checkFreshTargetDirectory(targetPath, &targetErr)) {
+                m_archivePathField->setError(targetErr);
+                m_archivePath->setFocus();
+                updateNavigation();
+                return;
+            }
+        } else if (!QDir().mkpath(targetPath)) {
             m_archivePathField->setError(QStringLiteral("无法创建安装目录：%1").arg(targetPath));
             m_archivePath->setFocus();
             updateNavigation();
