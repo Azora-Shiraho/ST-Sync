@@ -2298,11 +2298,28 @@ void InstallPage::startArchiveImport() {
             const TavernInstance* active = m_profile.active_instance();
             if (active != nullptr && !active->data_relative_path.empty() &&
                 !m_profile.data_space_root.empty()) {
-                targetDir = QDir::cleanPath(
-                    QDir(QString::fromUtf8(m_profile.data_space_root.data(),
-                                           static_cast<qsizetype>(m_profile.data_space_root.size())))
-                        .filePath(QString::fromUtf8(active->data_relative_path.data(),
-                                                    static_cast<qsizetype>(active->data_relative_path.size()))));
+                const QString spaceRoot = QDir::cleanPath(QString::fromUtf8(
+                    m_profile.data_space_root.data(),
+                    static_cast<qsizetype>(m_profile.data_space_root.size())));
+                const QString dataRel = QString::fromUtf8(
+                    active->data_relative_path.data(),
+                    static_cast<qsizetype>(active->data_relative_path.size()))
+                    .replace(QLatin1Char('\\'), QLatin1Char('/'));
+                const QStringList segs = dataRel.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+                const bool relSafe = !QDir::isAbsolutePath(dataRel) && !dataRel.contains(QLatin1Char(':')) &&
+                                     !segs.contains(QStringLiteral("..")) && !segs.contains(QStringLiteral("."));
+                const QString candidate = QDir::cleanPath(QDir(spaceRoot).filePath(dataRel));
+                const QString rootPrefix = spaceRoot.endsWith(QLatin1Char('/'))
+                                               ? spaceRoot
+                                               : (spaceRoot + QLatin1Char('/'));
+                if (!relSafe ||
+                    (!candidate.startsWith(rootPrefix, Qt::CaseInsensitive) &&
+                     candidate.compare(spaceRoot, Qt::CaseInsensitive) != 0)) {
+                    m_pathField->setError(QStringLiteral("档案中的资料目录路径无效或超出空间范围，请手动选择目标目录。"));
+                    m_pathEdit->setFocus();
+                    return;
+                }
+                targetDir = candidate;
             } else {
                 targetDir = QDir(activeInfo.instanceDir).filePath(QStringLiteral("data"));
             }

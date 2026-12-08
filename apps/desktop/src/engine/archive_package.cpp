@@ -391,21 +391,37 @@ bool import_stsync_archive(const QString& archivePath, const QString& targetDire
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert(QStringLiteral("STSYNC_ARCHIVE"), QDir::toNativeSeparators(archivePath));
     env.insert(QStringLiteral("STSYNC_TARGET"), QDir::toNativeSeparators(targetDirectory));
-    const QString script = QStringLiteral(R"(
+    const QString script = QStringLiteral(R"PS1(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $destRoot = [IO.Path]::GetFullPath($env:STSYNC_TARGET)
+$destTrimmed = $destRoot.TrimEnd('\','/')
+$destVolumeRoot = [IO.Path]::GetPathRoot($destRoot)
+$parentDir = [IO.Path]::GetDirectoryName($destTrimmed)
+if ([string]::IsNullOrEmpty($parentDir)) {
+    throw "不支持直接导入到磁盘根目录，请选择具体的子目录：$destRoot"
+}
 [IO.Directory]::CreateDirectory($destRoot) | Out-Null
-$destPrefix = $destRoot.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
-$parentDir = [IO.Path]::GetDirectoryName($destRoot.TrimEnd('\','/'))
-if ([string]::IsNullOrEmpty($parentDir)) { $parentDir = [IO.Path]::GetTempPath() }
-$baseName = [IO.Path]::GetFileName($destRoot.TrimEnd('\','/'))
+$destPrefix = $destTrimmed + [IO.Path]::DirectorySeparatorChar
+$baseName = [IO.Path]::GetFileName($destTrimmed)
 if ([string]::IsNullOrEmpty($baseName)) { $baseName = 'stsync-import' }
 $tag = [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $stageRoot = [IO.Path]::GetFullPath((Join-Path $parentDir "$baseName.stsync-stage-$tag"))
 $backupRoot = [IO.Path]::GetFullPath((Join-Path $parentDir "$baseName.stsync-backup-$tag"))
+if (-not [string]::Equals([IO.Path]::GetPathRoot($stageRoot), $destVolumeRoot, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "暂存目录与目标目录不在同一磁盘卷，无法安全导入。"
+}
 $stagePrefix = $stageRoot.TrimEnd('\','/') + [IO.Path]::DirectorySeparatorChar
+$maxEntries = 200000
+$maxSingleFileBytes = [int64]4 * 1024 * 1024 * 1024
+$maxTotalBytes = [int64]32 * 1024 * 1024 * 1024
+$reservedSpaceBytes = [int64]256 * 1024 * 1024
+$reservedNames = [System.Collections.Generic.HashSet[string]]::new(
+    [string[]]@('CON','PRN','AUX','NUL','COM1','COM2','COM3','COM4','COM5','COM6','COM7','COM8','COM9','LPT1','LPT2','LPT3','LPT4','LPT5','LPT6','LPT7','LPT8','LPT9'),
+    [StringComparer]::OrdinalIgnoreCase
+)
+$seenFiles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $stagedDirs = New-Object System.Collections.Generic.List[string]
 $stagedFiles = New-Object System.Collections.Generic.List[string]
 $appliedFiles = New-Object System.Collections.Generic.List[object]
@@ -415,12 +431,58 @@ try {
     [IO.Directory]::CreateDirectory($stageRoot) | Out-Null
     $zip = [IO.Compression.ZipFile]::OpenRead($env:STSYNC_ARCHIVE)
     try {
+        $entryCount = 0
+        $totalUncompressed = [int64]0
         foreach ($entry in $zip.Entries) {
             $norm = $entry.FullName.Replace('\','/')
             if (-not $norm.StartsWith('content/')) { continue }
             $rel = $norm.Substring(8).TrimStart('/')
             if ([string]::IsNullOrEmpty($rel)) { continue }
-            if ($rel.Contains('..')) { throw "非法路径：$norm" }
+            $entryCount++
+            if ($entryCount -gt $maxEntries) {
+                throw "备份包条目数量超过安全上限（$maxEntries）。"
+            }
+            $isDirEntry = $norm.EndsWith('/')
+            $relTrimmed = $rel.TrimEnd('/')
+            if (-not [string]::IsNullOrEmpty($relTrimmed)) {
+                $segments = $relTrimmed.Split('/')
+                foreach ($seg in $segments) {
+                    if ([string]::IsNullOrEmpty($seg) -or $seg -eq '.' -or $seg -eq '..') {
+                        throw "非法路径段：$norm"
+                    }
+                    if ($seg.Contains(':') -or $seg.EndsWith(' ') -or $seg.EndsWith('.')) {
+                        throw "不安全的 Windows 路径名：$norm"
+                    }
+                    $dotIdx = $seg.IndexOf('.')
+                    $baseSeg = if ($dotIdx -ge 0) { $seg.Substring(0, $dotIdx) } else { $seg }
+                    if ($reservedNames.Contains($baseSeg)) {
+                        throw "包含 Windows 保留设备名：$norm"
+                    }
+                }
+            }
+            if (-not $isDirEntry) {
+                if ($entry.Length -lt 0 -or $entry.Length -gt $maxSingleFileBytes) {
+                    throw "备份包单文件体积超过安全上限：$norm"
+                }
+                $totalUncompressed += $entry.Length
+                if ($totalUncompressed -gt $maxTotalBytes) {
+                    throw "备份包解压总大小超过安全上限。"
+                }
+                if (-not $seenFiles.Add($rel)) {
+                    throw "备份包存在重复或仅大小写不同的条目：$norm"
+                }
+            }
+        }
+        $drive = [IO.DriveInfo]::new($destVolumeRoot)
+        if ($drive.AvailableFreeSpace -lt ($totalUncompressed + $reservedSpaceBytes)) {
+            throw "目标磁盘剩余空间不足，无法安全解压备份包。"
+        }
+
+        foreach ($entry in $zip.Entries) {
+            $norm = $entry.FullName.Replace('\','/')
+            if (-not $norm.StartsWith('content/')) { continue }
+            $rel = $norm.Substring(8).TrimStart('/')
+            if ([string]::IsNullOrEmpty($rel)) { continue }
             $stageTarget = [IO.Path]::GetFullPath((Join-Path $stageRoot $rel))
             if (-not $stageTarget.StartsWith($stagePrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "路径越界：$norm" }
             $destCheck = [IO.Path]::GetFullPath((Join-Path $destRoot $rel))
@@ -437,23 +499,35 @@ try {
         }
     } finally { $zip.Dispose() }
 
-    # Pre-validate destination type conflicts before modifying any target file.
+    # Pre-validate destination type conflicts and symlink/junction reparse points before modifying any target file.
+    if (([IO.File]::GetAttributes($destRoot) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "目标目录为符号链接或联接点，已拒绝导入：$destRoot"
+    }
     foreach ($relDir in $stagedDirs) {
         if ([string]::IsNullOrEmpty($relDir)) { continue }
         $destPath = [IO.Path]::GetFullPath((Join-Path $destRoot $relDir))
         if ([IO.File]::Exists($destPath)) { throw "目标路径已存在同名文件：$relDir" }
+        if ([IO.Directory]::Exists($destPath) -and (([IO.File]::GetAttributes($destPath) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+            throw "目标子目录为符号链接或联接点：$relDir"
+        }
     }
     foreach ($relFile in $stagedFiles) {
         $destPath = [IO.Path]::GetFullPath((Join-Path $destRoot $relFile))
         if ([IO.Directory]::Exists($destPath)) { throw "目标路径已存在同名目录：$relFile" }
+        if ([IO.File]::Exists($destPath) -and (([IO.File]::GetAttributes($destPath) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+            throw "目标文件为符号链接：$relFile"
+        }
         $curParent = [IO.Path]::GetDirectoryName($destPath)
-        while (-not [string]::IsNullOrEmpty($curParent) -and -not [string]::Equals($curParent, $destRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        while (-not [string]::IsNullOrEmpty($curParent) -and -not [string]::Equals($curParent, $destTrimmed, [StringComparison]::OrdinalIgnoreCase)) {
             if ([IO.File]::Exists($curParent)) { throw "目标父路径为已存在文件：$curParent" }
+            if ([IO.Directory]::Exists($curParent) -and (([IO.File]::GetAttributes($curParent) -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+                throw "目标父目录为符号链接或联接点：$curParent"
+            }
             $curParent = [IO.Path]::GetDirectoryName($curParent)
         }
     }
 
-    # Apply with full rollback on any error.
+    # Apply with best-effort rollback and explicit error reporting on any failure.
     [IO.Directory]::CreateDirectory($backupRoot) | Out-Null
     foreach ($relDir in $stagedDirs) {
         if ([string]::IsNullOrEmpty($relDir)) { continue }
@@ -489,14 +563,22 @@ try {
     }
     $committed = $true
 } catch {
+    $origMsg = $_.Exception.Message
+    $rollbackErrors = New-Object System.Collections.Generic.List[string]
     for ($i = $appliedFiles.Count - 1; $i -ge 0; $i--) {
         $item = $appliedFiles[$i]
-        try { if ([IO.File]::Exists($item.Dest)) { [IO.File]::Delete($item.Dest) } } catch {}
+        try {
+            if ([IO.File]::Exists($item.Dest)) { [IO.File]::Delete($item.Dest) }
+        } catch {
+            $rollbackErrors.Add("删除新文件失败 $($item.Dest): $($_.Exception.Message)")
+        }
         try {
             if ($item.HadOld -and [IO.File]::Exists($item.Bak)) {
                 [IO.File]::Move($item.Bak, $item.Dest)
             }
-        } catch {}
+        } catch {
+            $rollbackErrors.Add("恢复旧文件失败 $($item.Dest): $($_.Exception.Message)")
+        }
     }
     for ($i = $createdDirs.Count - 1; $i -ge 0; $i--) {
         $d = $createdDirs[$i]
@@ -505,6 +587,10 @@ try {
                 [IO.Directory]::Delete($d)
             }
         } catch {}
+    }
+    if ($rollbackErrors.Count -gt 0) {
+        $summary = ($rollbackErrors | Select-Object -First 3) -join '; '
+        throw "$origMsg（部分文件回滚失败，原始备份保留在：$backupRoot；详情：$summary）"
     }
     throw
 } finally {
@@ -521,7 +607,7 @@ try {
         } catch {}
     }
 }
-)");
+)PS1");
     return run_powershell(script, env, nullptr, error);
 }
 

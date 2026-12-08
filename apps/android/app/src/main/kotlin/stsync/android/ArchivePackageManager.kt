@@ -266,17 +266,28 @@ object ArchivePackageManager {
         val (_, _, runtime) = currentTavernDirs(context)
         var fileName = suggestedFileName(KIND_BACKUP, layout, runtime.version)
         var target = File(dir, fileName)
-        while (target.exists()) {
+        var attempts = 0
+        while (target.exists() && attempts < 32) {
             fileName = suggestedFileName(KIND_BACKUP, layout, runtime.version)
             target = File(dir, fileName)
+            attempts++
         }
+        require(!target.exists()) { "无法为新备份分配唯一文件名，请稍后重试" }
         val tmp = File(dir, "$fileName.${java.util.UUID.randomUUID()}.tmp")
         try {
             val manifest = tmp.outputStream().buffered().use { out ->
                 exportCurrentTavern(context, layout, out, onProgress)
             }
             require(!target.exists()) { "目标备份文件已存在，已拒绝覆盖：${target.name}" }
-            java.nio.file.Files.move(tmp.toPath(), target.toPath())
+            try {
+                java.nio.file.Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(tmp.toPath(), target.toPath())
+            }
             return target to manifest
         } catch (err: Throwable) {
             runCatching { tmp.delete() }

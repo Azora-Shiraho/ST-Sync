@@ -1611,48 +1611,51 @@ class AndroidSetupManager(private val context: Context) {
         val shellHadOld = info.optBoolean("shellHadOld")
         val shellInstalling = info.optBoolean("shellInstalling")
 
-        if (shellOld.exists()) {
-            require(!shellDir.exists() || shellDir.deleteRecursively()) { "无法清理未完成的外壳目录" }
-            require(shellOld.renameTo(shellDir)) { "无法恢复旧外壳目录" }
-        } else if (!shellHadOld && shellInstalling && shellDir.exists()) {
-            require(shellDir.deleteRecursively()) { "无法清理新增的外壳目录" }
-        }
-
-        val addedOnly = info.optJSONArray("addedOnlyNames")
-        if (addedOnly != null) {
-            for (i in 0 until addedOnly.length()) {
-                val name = addedOnly.getString(i)
-                val target = File(extrasRoot, name)
-                if (target.exists()) {
-                    require(target.deleteRecursively()) { "无法清理新增附加项：$name" }
-                }
+        try {
+            if (shellOld.exists()) {
+                require(!shellDir.exists() || shellDir.deleteRecursively()) { "无法清理未完成的外壳目录" }
+                require(shellOld.renameTo(shellDir)) { "无法恢复旧外壳目录" }
+            } else if (!shellHadOld && shellInstalling && shellDir.exists()) {
+                require(shellDir.deleteRecursively()) { "无法清理新增的外壳目录" }
             }
-        }
-        val replaced = info.optJSONArray("replacedNames")
-        if (replaced != null) {
-            for (i in replaced.length() - 1 downTo 0) {
-                val name = replaced.getString(i)
-                val backup = File(extrasBackupDir, name)
-                if (backup.exists()) {
+
+            val addedOnly = info.optJSONArray("addedOnlyNames")
+            if (addedOnly != null) {
+                for (i in 0 until addedOnly.length()) {
+                    val name = addedOnly.getString(i)
                     val target = File(extrasRoot, name)
-                    require(!target.exists() || target.deleteRecursively()) { "无法清理未完成的附加项：$name" }
-                    require(backup.renameTo(target)) { "无法恢复旧附加项：$name" }
+                    if (target.exists()) {
+                        require(target.deleteRecursively()) { "无法清理新增附加项：$name" }
+                    }
                 }
             }
-        }
-        if (info.has("previousTavernSubpath")) {
-            AttachedExtrasStore.saveTavernSubpath(context, info.optString("previousTavernSubpath"))
-        }
-
-        runCatching { if (extrasStageDir.exists()) extrasStageDir.deleteRecursively() }
-        runCatching { if (shellTmp.exists()) shellTmp.deleteRecursively() }
-        require(!shellOld.exists()) { "旧外壳备份尚未完全恢复" }
-        if (extrasBackupDir.exists()) {
-            require(extrasBackupDir.listFiles().isNullOrEmpty() && extrasBackupDir.deleteRecursively()) {
-                "旧附加项备份目录尚未完全恢复"
+            val replaced = info.optJSONArray("replacedNames")
+            if (replaced != null) {
+                for (i in replaced.length() - 1 downTo 0) {
+                    val name = replaced.getString(i)
+                    val backup = File(extrasBackupDir, name)
+                    if (backup.exists()) {
+                        val target = File(extrasRoot, name)
+                        require(!target.exists() || target.deleteRecursively()) { "无法清理未完成的附加项：$name" }
+                        require(backup.renameTo(target)) { "无法恢复旧附加项：$name" }
+                    }
+                }
             }
+            if (info.has("previousTavernSubpath")) {
+                AttachedExtrasStore.saveTavernSubpath(context, info.optString("previousTavernSubpath"))
+            }
+
+            require(!shellOld.exists()) { "旧外壳备份尚未完全恢复" }
+            if (extrasBackupDir.exists()) {
+                require(extrasBackupDir.listFiles().isNullOrEmpty() && extrasBackupDir.deleteRecursively()) {
+                    "旧附加项备份目录尚未完全恢复"
+                }
+            }
+            require(journalFile.delete()) { "无法清理附加项切换日志" }
+        } finally {
+            runCatching { if (extrasStageDir.exists()) extrasStageDir.deleteRecursively() }
+            runCatching { if (shellTmp.exists()) shellTmp.deleteRecursively() }
         }
-        require(journalFile.delete()) { "无法清理附加项切换日志" }
     }
 
     private fun cleanupCommittedExtrasSwitchJournal(directory: File) {

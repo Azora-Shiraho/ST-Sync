@@ -173,13 +173,7 @@ class InstanceBootstrapReceiver internal constructor(
             val isAvailable = enabled() && link != null && authority.available(connection)
             val cur = state.value
             if (!active && cur.phase in setOf("failed", "interrupted", "cancelled")) {
-                val persistedJob = if (cur.jobId.isNotEmpty()) runCatching { store.job(cur.jobId) }.getOrNull() else null
-                val samePeerResumable = persistedJob != null &&
-                    cur.verifiedBytes > 0L &&
-                    persistedJob.scope.peer == transport.peerId &&
-                    persistedJob.completionAttempt.isEmpty() &&
-                    persistedJob.state !in setOf("ready_for_import", "completion_pending")
-                if (samePeerResumable) {
+                if (isResumableForPeer(cur, transport.peerId)) {
                     state.value = cur.copy(
                         available = isAvailable,
                         connectionUsed = false,
@@ -215,6 +209,18 @@ class InstanceBootstrapReceiver internal constructor(
     }
     private fun publishAvailability() { state.value = state.value.copy(available = enabled() &&
         link != null && authority.available(connection), connectionUsed = authority.isUsed(connection)) }
+    private fun isResumableForPeer(cur: State, peerId: String): Boolean {
+        if (cur.jobId.isEmpty() || cur.verifiedBytes <= 0L) return false
+        val persistedJob = try {
+            store.job(cur.jobId)
+        } catch (err: Exception) {
+            logBootstrap(AppLogLevel.WARNING, "检查作业可续传状态失败：${err.javaClass.simpleName}: ${err.message}")
+            return false
+        } ?: return false
+        return persistedJob.scope.peer == peerId &&
+            persistedJob.completionAttempt.isEmpty() &&
+            persistedJob.state !in setOf("ready_for_import", "completion_pending")
+    }
     private fun checkRunning() { authority.check(attempt); require(supports(selectedVersion)) { "初始化所选版本能力已失效" } }
 
     // Categories/exclusions must have been explained and explicitly accepted by UI.
