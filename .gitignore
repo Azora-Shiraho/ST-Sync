@@ -3,6 +3,8 @@ build/
 out/
 install/
 CMakeUserPresets.json
+*.obj
+.playwright-cli/
 
 # Android build output and local SDK pointer
 .gradle/
