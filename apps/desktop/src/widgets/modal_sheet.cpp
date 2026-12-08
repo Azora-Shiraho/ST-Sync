@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollArea>
+#include <QShortcut>
 #include <QStackedWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -566,19 +567,125 @@ bool OverlayHost::eventFilter(QObject* watched, QEvent* event) {
         return false;
     }
 
-    if (event->type() == QEvent::KeyPress && isVisible() && m_hostWindow && m_hostWindow->isActiveWindow()) {
+    if (!isVisible() || !m_hostWindow || !m_hostWindow->isActiveWindow()) {
+        return false;
+    }
+    ModalSheet* active = activeSheet();
+    if (active == nullptr) {
+        return false;
+    }
+
+    auto isInsideActiveSheet = [active](const QObject* obj) -> bool {
+        if (obj == nullptr) return false;
+        if (const auto* w = qobject_cast<const QWidget*>(obj)) {
+            if (w == active || active->isAncestorOf(w)) return true;
+            if (QWidget* popup = QApplication::activePopupWidget()) {
+                if (w == popup || popup->isAncestorOf(w)) return true;
+            }
+            return false;
+        }
+        if (const auto* sc = qobject_cast<const QShortcut*>(obj)) {
+            const QObject* p = sc->parent();
+            while (p != nullptr) {
+                if (p == active) return true;
+                p = p->parent();
+            }
+            return false;
+        }
+        return false;
+    };
+
+    auto focusablesInSheet = [active]() -> QList<QWidget*> {
+        QList<QWidget*> result;
+        const auto children = active->findChildren<QWidget*>();
+        for (QWidget* w : children) {
+            if (w == nullptr || !w->isVisibleTo(active) || !w->isEnabled()) continue;
+            if ((w->focusPolicy() & Qt::TabFocus) != 0) {
+                result.append(w);
+            }
+        }
+        return result;
+    };
+
+    if (event->type() == QEvent::Shortcut) {
+        if (qobject_cast<const QShortcut*>(watched) != nullptr && !isInsideActiveSheet(watched)) {
+            return true;
+        }
+        return false;
+    }
+
+    if (event->type() == QEvent::ShortcutOverride) {
+        if (const auto* w = qobject_cast<const QWidget*>(watched)) {
+            if (w->window() == m_hostWindow && !isInsideActiveSheet(w)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    if (event->type() == QEvent::FocusIn) {
+        if (const auto* w = qobject_cast<const QWidget*>(watched)) {
+            if (w->window() == m_hostWindow && !isInsideActiveSheet(w) &&
+                QApplication::activePopupWidget() == nullptr) {
+                QPointer<ModalSheet> activeGuard(active);
+                QTimer::singleShot(0, active, [activeGuard, focusablesInSheet]() {
+                    if (!activeGuard || !activeGuard->isVisible()) return;
+                    const auto list = focusablesInSheet();
+                    if (!list.isEmpty()) {
+                        list.first()->setFocus(Qt::ActiveWindowFocusReason);
+                    } else {
+                        activeGuard->setFocus(Qt::ActiveWindowFocusReason);
+                    }
+                });
+            }
+        }
+        return false;
+    }
+
+    if (event->type() == QEvent::KeyPress) {
         auto* keyEvent = static_cast<QKeyEvent*>(event);
         if (keyEvent->key() == Qt::Key_Escape) {
             if (keyEvent->isAutoRepeat()) {
                 return true;
             }
-            if (ModalSheet* active = activeSheet()) {
-                // Only handle Esc if no child popup (e.g. QComboBox dropdown) is open.
-                if (QApplication::activePopupWidget() == nullptr) {
-                    active->handleEscape();
-                    return true;
-                }
+            // Only handle Esc if no child popup (e.g. QComboBox dropdown) is open.
+            if (QApplication::activePopupWidget() == nullptr) {
+                active->handleEscape();
+                return true;
             }
+        }
+        if (QApplication::activePopupWidget() != nullptr) {
+            return false;
+        }
+        if (const auto* w = qobject_cast<const QWidget*>(watched)) {
+            if (w->window() == m_hostWindow && !isInsideActiveSheet(w)) {
+                const auto list = focusablesInSheet();
+                if (!list.isEmpty()) {
+                    list.first()->setFocus(Qt::ActiveWindowFocusReason);
+                } else {
+                    active->setFocus(Qt::ActiveWindowFocusReason);
+                }
+                return true;
+            }
+        }
+        if (keyEvent->key() == Qt::Key_Tab || keyEvent->key() == Qt::Key_Backtab) {
+            const auto list = focusablesInSheet();
+            if (list.isEmpty()) {
+                active->setFocus(Qt::TabFocusReason);
+                return true;
+            }
+            QWidget* current = QApplication::focusWidget();
+            const int idx = list.indexOf(current);
+            const bool backward = (keyEvent->key() == Qt::Key_Backtab) ||
+                                  (keyEvent->modifiers() & Qt::ShiftModifier);
+            int nextIdx = 0;
+            if (idx < 0) {
+                nextIdx = backward ? (list.size() - 1) : 0;
+            } else {
+                nextIdx = backward ? ((idx - 1 + list.size()) % list.size()) : ((idx + 1) % list.size());
+            }
+            list.at(nextIdx)->setFocus(backward ? Qt::BacktabFocusReason : Qt::TabFocusReason);
+            return true;
         }
     }
     return false;

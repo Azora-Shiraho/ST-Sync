@@ -550,6 +550,13 @@ class AndroidSetupManager(private val context: Context) {
             try {
                 onProgress("正在停止运行中的酒馆…")
                 stopRuntime(id)
+                if (hasPendingSourceSwitch(root)) {
+                    onProgress("正在恢复上一次未完成的切换…")
+                    RuntimeLease.exclusive(context) {
+                        recoverPendingSwitches()
+                    }
+                    require(!hasPendingSourceSwitch(root)) { "存在未完成的版本切换且未能自动恢复，已中止本次导入" }
+                }
                 onProgress("正在解压备份包…")
                 val manifest = ArchivePackageManager.unpackContentToDirectory(
                     context = context,
@@ -674,6 +681,7 @@ class AndroidSetupManager(private val context: Context) {
                     val shellOld = File(shellDir.parentFile, "${shellDir.name}.stsync-old-$id")
                     val willClearShell = launcherShell == null || launcherShell.second.isEmpty()
                     val shellHadOldAtStart = shellDir.exists()
+                    val previousTavernSubpath = AttachedExtrasStore.savedTavernSubpath(context)
                     val existingExtraNames = siblingExtras
                         .filter { File(extrasRoot, it.name).exists() }
                         .map { it.name }
@@ -683,7 +691,7 @@ class AndroidSetupManager(private val context: Context) {
                         .filterNot { it in existingExtraNames }
                     var extrasCommitted = false
                     try {
-                        if (siblingExtras.isNotEmpty() || !willClearShell || shellHadOldAtStart) {
+                        if (siblingExtras.isNotEmpty() || !willClearShell || shellHadOldAtStart || relativeTavernSubpath.isNotEmpty()) {
                             writeExtrasSwitchJournal(
                                 directory = recoveryDir,
                                 extrasRoot = extrasRoot,
@@ -696,6 +704,7 @@ class AndroidSetupManager(private val context: Context) {
                                 shellTmp = shellTmp,
                                 shellHadOld = shellHadOldAtStart,
                                 shellInstalling = !willClearShell,
+                                previousTavernSubpath = previousTavernSubpath,
                             )
                         }
                         if (siblingExtras.isNotEmpty()) {
@@ -794,7 +803,6 @@ class AndroidSetupManager(private val context: Context) {
                         extrasCommitted = true
                     } catch (err: Exception) {
                         val errDetail = err.message?.takeIf { m -> m.isNotBlank() } ?: "导入附加项失败"
-                        runCatching { rollbackExtrasSwitchJournal(recoveryDir) }
                         store.update(id) {
                             it.copy(
                                 state = "failed",
@@ -1560,6 +1568,7 @@ class AndroidSetupManager(private val context: Context) {
         shellTmp: File,
         shellHadOld: Boolean,
         shellInstalling: Boolean,
+        previousTavernSubpath: String,
     ) {
         directory.mkdirs()
         val payload = JSONObject()
@@ -1573,6 +1582,7 @@ class AndroidSetupManager(private val context: Context) {
             .put("shellTmp", shellTmp.absolutePath)
             .put("shellHadOld", shellHadOld)
             .put("shellInstalling", shellInstalling)
+            .put("previousTavernSubpath", previousTavernSubpath)
         val atomic = AtomicFile(File(directory, "extras-journal.json"))
         val out = atomic.startWrite()
         try {
@@ -1587,9 +1597,9 @@ class AndroidSetupManager(private val context: Context) {
     private fun rollbackExtrasSwitchJournal(directory: File) {
         val journalFile = File(directory, "extras-journal.json")
         if (!journalFile.isFile) return
-        val info = runCatching {
-            JSONObject(AtomicFile(journalFile).openRead().use { it.readBytes().toString(Charsets.UTF_8) })
-        }.getOrNull() ?: return
+        val info = JSONObject(
+            AtomicFile(journalFile).openRead().use { it.readBytes().toString(Charsets.UTF_8) },
+        )
         val extrasRoot = File(info.getString("extrasRoot"))
         val extrasBackupDir = File(info.getString("extrasBackupDir"))
         val extrasStageDir = File(info.getString("extrasStageDir"))
@@ -1600,17 +1610,20 @@ class AndroidSetupManager(private val context: Context) {
         val shellInstalling = info.optBoolean("shellInstalling")
 
         if (shellOld.exists()) {
-            runCatching { if (shellDir.exists()) shellDir.deleteRecursively() }
-            runCatching { shellOld.renameTo(shellDir) }
+            require(!shellDir.exists() || shellDir.deleteRecursively()) { "无法清理未完成的外壳目录" }
+            require(shellOld.renameTo(shellDir)) { "无法恢复旧外壳目录" }
         } else if (!shellHadOld && shellInstalling && shellDir.exists()) {
-            runCatching { shellDir.deleteRecursively() }
+            require(shellDir.deleteRecursively()) { "无法清理新增的外壳目录" }
         }
 
         val addedOnly = info.optJSONArray("addedOnlyNames")
         if (addedOnly != null) {
             for (i in 0 until addedOnly.length()) {
-                val target = File(extrasRoot, addedOnly.getString(i))
-                runCatching { if (target.exists()) target.deleteRecursively() }
+                val name = addedOnly.getString(i)
+                val target = File(extrasRoot, name)
+                if (target.exists()) {
+                    require(target.deleteRecursively()) { "无法清理新增附加项：$name" }
+                }
             }
         }
         val replaced = info.optJSONArray("replacedNames")
@@ -1620,22 +1633,24 @@ class AndroidSetupManager(private val context: Context) {
                 val backup = File(extrasBackupDir, name)
                 if (backup.exists()) {
                     val target = File(extrasRoot, name)
-                    runCatching { if (target.exists()) target.deleteRecursively() }
-                    runCatching { backup.renameTo(target) }
+                    require(!target.exists() || target.deleteRecursively()) { "无法清理未完成的附加项：$name" }
+                    require(backup.renameTo(target)) { "无法恢复旧附加项：$name" }
                 }
             }
+        }
+        if (info.has("previousTavernSubpath")) {
+            AttachedExtrasStore.saveTavernSubpath(context, info.optString("previousTavernSubpath"))
         }
 
         runCatching { if (extrasStageDir.exists()) extrasStageDir.deleteRecursively() }
         runCatching { if (shellTmp.exists()) shellTmp.deleteRecursively() }
-        runCatching {
-            if (extrasBackupDir.exists() && extrasBackupDir.listFiles().isNullOrEmpty()) {
-                extrasBackupDir.deleteRecursively()
+        require(!shellOld.exists()) { "旧外壳备份尚未完全恢复" }
+        if (extrasBackupDir.exists()) {
+            require(extrasBackupDir.listFiles().isNullOrEmpty() && extrasBackupDir.deleteRecursively()) {
+                "旧附加项备份目录尚未完全恢复"
             }
         }
-        if (!extrasBackupDir.exists() && !shellOld.exists()) {
-            runCatching { journalFile.delete() }
-        }
+        require(journalFile.delete()) { "无法清理附加项切换日志" }
     }
 
     private fun cleanupCommittedExtrasSwitchJournal(directory: File) {

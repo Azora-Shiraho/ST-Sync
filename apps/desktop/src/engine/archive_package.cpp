@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QSysInfo>
 #include <QTemporaryDir>
+#include <QUuid>
 
 #include "stsync/core/utf8.hpp"
 
@@ -61,12 +62,13 @@ bool run_powershell(const QString& script, const QProcessEnvironment& env, QByte
 
 QString suggested_archive_filename(const QString& kind, const QString& layout,
                                    const QString& tavernVersion) {
-    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmm"));
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    const QString suffix = QUuid::createUuid().toString(QUuid::Id128).left(4);
     const QString layoutTag = layout == QLatin1String("full") ? QStringLiteral("full") : QStringLiteral("data");
     QString verTag = tavernVersion.trimmed();
     verTag.remove(QRegularExpression(QStringLiteral("[^A-Za-z0-9._-]")));
     if (!verTag.isEmpty()) verTag.prepend(QLatin1Char('-'));
-    return QStringLiteral("stsync-%1-%2%3-%4.stsync.zip").arg(kind, layoutTag, verTag, stamp);
+    return QStringLiteral("stsync-%1-%2%3-%4-%5.stsync.zip").arg(kind, layoutTag, verTag, stamp, suffix);
 }
 
 bool export_stsync_archive(const Profile& profile, const ArchiveExportOptions& options,
@@ -88,10 +90,22 @@ bool export_stsync_archive(const Profile& profile, const ArchiveExportOptions& o
                                 ? (tavernRel + QStringLiteral("/data"))
                                 : text_from_utf8_local(active->data_relative_path).replace(QLatin1Char('\\'), QLatin1Char('/'));
     const QString dataDir = QDir::cleanPath(QDir(rootDir).filePath(dataRel));
+    const QString defaultDataDir = QDir::cleanPath(QDir(tavernDir).filePath(QStringLiteral("data")));
+    const bool hasIndependentDataDir =
+        QDir::toNativeSeparators(dataDir).compare(QDir::toNativeSeparators(defaultDataDir),
+                                                  Qt::CaseInsensitive) != 0 &&
+        QFileInfo(dataDir).isDir();
     const QString version = read_tavern_version(tavernDir);
     const bool isFull = options.layout == QLatin1String("full");
     const bool isLauncher = !active->launcher_relative_path.empty() ||
                             tavernRel.contains(QStringLiteral("Launcher"), Qt::CaseInsensitive);
+
+    if (QFileInfo::exists(options.outputPath)) {
+        if (error != nullptr) {
+            *error = QStringLiteral("目标备份文件已存在，为避免覆盖已有恢复点已取消写入。");
+        }
+        return false;
+    }
 
     QJsonArray sources;
     QString tavernSubpath;
@@ -128,33 +142,65 @@ bool export_stsync_archive(const Profile& profile, const ArchiveExportOptions& o
         }
 
         const bool keepNested = isLauncher || !extraRels.isEmpty();
+        const QJsonArray staleDataExclude =
+            hasIndependentDataDir ? QJsonArray{defaultDataDir} : QJsonArray{};
         if (keepNested) {
             tavernSubpath = tavernRel;
             const QString launcherParent = tavernRel.contains(QLatin1Char('/'))
                                                ? tavernRel.section(QLatin1Char('/'), 0, -2)
                                                : QString();
             if (isLauncher && !launcherParent.isEmpty()) {
-                sources.append(QJsonObject{
+                QJsonObject entry{
                     {QStringLiteral("src"), QDir(rootDir).filePath(launcherParent)},
                     {QStringLiteral("prefix"), QStringLiteral("content/") + launcherParent},
-                });
+                };
+                if (!staleDataExclude.isEmpty()) {
+                    entry.insert(QStringLiteral("excludePaths"), staleDataExclude);
+                }
+                sources.append(entry);
             } else {
-                sources.append(QJsonObject{
+                QJsonObject entry{
                     {QStringLiteral("src"), tavernDir},
                     {QStringLiteral("prefix"), QStringLiteral("content/") + tavernSubpath},
+                };
+                if (!staleDataExclude.isEmpty()) {
+                    entry.insert(QStringLiteral("excludePaths"), staleDataExclude);
+                }
+                sources.append(entry);
+            }
+            if (hasIndependentDataDir) {
+                sources.append(QJsonObject{
+                    {QStringLiteral("src"), dataDir},
+                    {QStringLiteral("prefix"), QStringLiteral("content/") + tavernSubpath + QStringLiteral("/data")},
                 });
             }
             for (const QString& rel : extraRels) {
+                const QString extraFull = QDir::cleanPath(QDir(rootDir).filePath(rel));
+                if (hasIndependentDataDir &&
+                    QDir::toNativeSeparators(extraFull).compare(QDir::toNativeSeparators(dataDir),
+                                                                Qt::CaseInsensitive) == 0) {
+                    continue;
+                }
                 sources.append(QJsonObject{
-                    {QStringLiteral("src"), QDir(rootDir).filePath(rel)},
+                    {QStringLiteral("src"), extraFull},
                     {QStringLiteral("prefix"), QStringLiteral("content/") + rel},
                 });
             }
         } else {
-            sources.append(QJsonObject{
+            QJsonObject entry{
                 {QStringLiteral("src"), tavernDir},
                 {QStringLiteral("prefix"), QStringLiteral("content")},
-            });
+            };
+            if (!staleDataExclude.isEmpty()) {
+                entry.insert(QStringLiteral("excludePaths"), staleDataExclude);
+            }
+            sources.append(entry);
+            if (hasIndependentDataDir) {
+                sources.append(QJsonObject{
+                    {QStringLiteral("src"), dataDir},
+                    {QStringLiteral("prefix"), QStringLiteral("content/data")},
+                });
+            }
         }
     }
 
@@ -220,6 +266,14 @@ try {
     foreach ($item in $plan) {
         $srcRoot = [IO.Path]::GetFullPath($item.src)
         $prefix = $item.prefix.TrimEnd('/')
+        $excludeFulls = @()
+        if ($null -ne $item.excludePaths) {
+            foreach ($ex in $item.excludePaths) {
+                if (-not [string]::IsNullOrWhiteSpace($ex)) {
+                    $excludeFulls += [IO.Path]::GetFullPath($ex)
+                }
+            }
+        }
         if (-not (Test-Path -LiteralPath $srcRoot)) { continue }
         $stack = New-Object System.Collections.Generic.Stack[string]
         $stack.Push($srcRoot)
@@ -231,6 +285,15 @@ try {
                 $name = [IO.Path]::GetFileName($entry)
                 if (($attr -band [IO.FileAttributes]::Directory) -ne 0) {
                     if ($skipDirs -contains $name) { continue }
+                    $dirFull = [IO.Path]::GetFullPath($entry)
+                    $skipExcluded = $false
+                    foreach ($exFull in $excludeFulls) {
+                        if ([string]::Equals($dirFull, $exFull, [StringComparison]::OrdinalIgnoreCase)) {
+                            $skipExcluded = $true
+                            break
+                        }
+                    }
+                    if ($skipExcluded) { continue }
                     $stack.Push($entry)
                 } else {
                     if ($name -eq '.DS_Store' -or $name -eq '.nomedia') { continue }
@@ -249,8 +312,11 @@ try {
 } finally {
     $zip.Dispose()
 }
-if (Test-Path -LiteralPath $outPath) { Remove-Item -LiteralPath $outPath -Force }
-Move-Item -LiteralPath $tmpOut -Destination $outPath -Force
+if (Test-Path -LiteralPath $outPath) {
+    Remove-Item -LiteralPath $tmpOut -Force
+    throw "目标备份文件已存在，已拒绝覆盖：$outPath"
+}
+Move-Item -LiteralPath $tmpOut -Destination $outPath
 )");
 
     return run_powershell(script, env, nullptr, error);
