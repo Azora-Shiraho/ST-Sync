@@ -238,8 +238,16 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
     m_connections->setPairedSyncPage(m_sync);
     connect(m_connections, &NativeConnectionCoordinator::bootstrapApprovalRequested, this,
             [this](const BootstrapApprovalRequest& req) {
+                if (isMinimized()) {
+                    showNormal();
+                }
+                raise();
+                activateWindow();
+                QApplication::alert(this, 0);
+
                 QMessageBox box(this);
                 box.setWindowTitle(QStringLiteral("发送酒馆数据到手机？"));
+                box.setWindowFlag(Qt::WindowStaysOnTopHint, true);
                 box.setIcon(QMessageBox::Question);
                 box.setText(QStringLiteral("「%1」请求获取本机酒馆「%2」的全部数据。")
                                 .arg(req.peerName.isEmpty() ? req.peerId : req.peerName,
@@ -249,6 +257,11 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
                 auto* allowBtn = box.addButton(QStringLiteral("允许发送"), QMessageBox::AcceptRole);
                 auto* rejectBtn = box.addButton(QStringLiteral("拒绝"), QMessageBox::RejectRole);
                 box.setDefaultButton(allowBtn);
+                QTimer::singleShot(0, &box, [&box] {
+                    box.raise();
+                    box.activateWindow();
+                    QApplication::alert(&box, 0);
+                });
                 box.exec();
                 if (box.clickedButton() == allowBtn) {
                     m_connections->approveBootstrap(req.requestId);

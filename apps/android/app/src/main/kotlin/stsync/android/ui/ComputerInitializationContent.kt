@@ -286,7 +286,10 @@ fun ComputerInitializationContent(
         }
 
         if (live.jobId.isNotEmpty()) {
-            val errorPhase = live.phase in setOf("failed", "interrupted", "cancelled", "persistence_failed",
+            val cancelledPhase = live.phase == "cancelled" ||
+                live.detail.contains("ST-E2003", ignoreCase = true) ||
+                live.detail.contains("操作已取消")
+            val errorPhase = !cancelledPhase && live.phase in setOf("failed", "interrupted", "persistence_failed",
                 "completion_unknown", "permission_unknown", "completion_pending")
             val receivedBytes = (live.verifiedBytes + live.currentWrittenBytes).coerceAtMost(
                 if (live.totalBytes > 0L) live.totalBytes else Long.MAX_VALUE,
@@ -297,19 +300,28 @@ fun ComputerInitializationContent(
                 live.bytesPerSecond > 0L -> "${live.bytesPerSecond} B/s"
                 else -> ""
             }
-            val progressSubtitle = when (live.phase) {
-                "preparing" -> "电脑端正在扫描与打包酒馆资料…"
-                "indexing" -> if (live.totalEntries > 0L) {
+            val progressSubtitle = when {
+                cancelledPhase -> if (live.verifiedBytes > 0L) {
+                    "已保留 ${NativeInbox.formatBytes(live.verifiedBytes)}，可继续接收或重新发起"
+                } else {
+                    "已取消本次迁移，可随时重新发起"
+                }
+                live.waitingDesktopApproval || (live.phase == "preparing" && live.totalEntries == 0L) ->
+                    "请在电脑端弹窗中点击「允许发送」，确认后将自动开始传输"
+                live.phase == "preparing" -> "电脑端正在扫描与打包酒馆资料…"
+                live.phase == "indexing" -> if (live.totalEntries > 0L) {
                     "已读取 ${live.indexedEntries} / ${live.totalEntries} 项"
                 } else {
                     "正在读取电脑端文件清单…"
                 }
-                "receiving" -> buildString {
+                live.phase == "receiving" -> buildString {
                     if (live.totalFiles > 1L) append("${live.verifiedFiles} / ${live.totalFiles} 项  ")
                     append("${NativeInbox.formatBytes(receivedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}")
                     if (speedText.isNotEmpty()) append("  $speedText")
                 }
-                else -> "${live.verifiedFiles} / ${live.totalFiles} 项  ${NativeInbox.formatBytes(live.verifiedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}"
+                live.totalBytes > 0L || live.totalFiles > 0L ->
+                    "${live.verifiedFiles} / ${live.totalFiles} 项  ${NativeInbox.formatBytes(live.verifiedBytes)} / ${NativeInbox.formatBytes(live.totalBytes)}"
+                else -> ""
             }
             if (live.phase == "ready_for_import") {
                 val totalSize = NativeInbox.formatBytes(if (live.totalBytes > 0L) live.totalBytes else live.verifiedBytes)
@@ -360,8 +372,9 @@ fun ComputerInitializationContent(
                 )
             } else {
                 val friendlyTitle = when {
+                    cancelledPhase -> "已取消接收"
                     errorPhase -> UserErrors.message(live.detail.ifBlank { live.phase })
-                    live.waitingDesktopApproval -> "等待电脑允许"
+                    live.waitingDesktopApproval || (live.phase == "preparing" && live.totalEntries == 0L) -> "等待电脑端确认"
                     live.phase == "preparing" -> "正在准备酒馆资料"
                     live.phase == "indexing" -> "正在读取文件清单"
                     live.phase == "receiving" -> "正在接收酒馆文件"
@@ -382,23 +395,36 @@ fun ComputerInitializationContent(
                                 .size(52.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (errorPhase) palette.danger.copy(alpha = 0.14f)
-                                    else palette.accent.copy(alpha = 0.12f),
+                                    when {
+                                        cancelledPhase -> palette.hairline.copy(alpha = 0.7f)
+                                        errorPhase -> palette.danger.copy(alpha = 0.14f)
+                                        else -> palette.accent.copy(alpha = 0.12f)
+                                    },
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (errorPhase) {
-                                SharedIcon(
-                                    id = SharedIconId.Alert,
-                                    tint = palette.danger,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            } else {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    strokeWidth = 2.5.dp,
-                                    color = palette.accent,
-                                )
+                            when {
+                                cancelledPhase -> {
+                                    SharedIcon(
+                                        id = SharedIconId.Info,
+                                        tint = palette.textSecondary,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                                errorPhase -> {
+                                    SharedIcon(
+                                        id = SharedIconId.Alert,
+                                        tint = palette.danger,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                                else -> {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(24.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = palette.accent,
+                                    )
+                                }
                             }
                         }
                         Text(
@@ -462,7 +488,7 @@ fun ComputerInitializationContent(
                             },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                    } else {
+                    } else if (live.verifiedBytes > 0L) {
                         GlassPrimaryButton(
                             text = "重新核对并继续",
                             onClick = { node.bootstrap.resume(live.jobId) },
@@ -470,6 +496,13 @@ fun ComputerInitializationContent(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         GlassSecondaryButton(
+                            text = "重新发起初始化",
+                            onClick = { startSync() },
+                            enabled = selected != null && submitted.isEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        GlassPrimaryButton(
                             text = "重新发起初始化",
                             onClick = { startSync() },
                             enabled = selected != null && submitted.isEmpty(),
