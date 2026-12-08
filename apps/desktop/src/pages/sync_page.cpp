@@ -407,7 +407,9 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     m_comparisonView = buildSecondaryView(QStringLiteral("本地文件夹对比"), &m_comparisonBack);
     m_views->addWidget(m_comparisonView);
     m_comparisonBack->setObjectName(QStringLiteral("syncComparisonBack"));
-    connect(m_comparisonEntry, &QAbstractButton::clicked, this, &SyncPage::showDirectoryComparison);
+    if (m_comparisonEntry != nullptr) {
+        connect(m_comparisonEntry, &QAbstractButton::clicked, this, &SyncPage::showDirectoryComparison);
+    }
     connect(m_comparisonBack, &QAbstractButton::clicked, this, [this] {
         showView(m_homeView, m_comparisonEntry);
     });
@@ -514,9 +516,11 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     legacyContentLayout->addStretch(1);
     legacyBody->setWidget(legacyContent);
     legacyLayout->addWidget(legacyBody, 1);
-    connect(m_legacyEntry, &QAbstractButton::clicked, this, [this, legacyBack] {
-        showView(m_legacyView, legacyBack);
-    });
+    if (m_legacyEntry != nullptr) {
+        connect(m_legacyEntry, &QAbstractButton::clicked, this, [this, legacyBack] {
+            showView(m_legacyView, legacyBack);
+        });
+    }
     connect(legacyBack, &QAbstractButton::clicked, this, [this] {
         showView(m_homeView, m_legacyEntry);
     });
@@ -1209,34 +1213,6 @@ QWidget* SyncPage::buildHomeView() {
     m_setupButton->setCompact(true);
     connect(m_setupButton, &QAbstractButton::clicked, this, &Page::setupRequested);
     layout->insertWidget(qMax(0, layout->count() - 1), m_setupButton, 0, Qt::AlignLeft);
-
-    auto* advancedToggle = new Button(QStringLiteral("高级工具"), home);
-    advancedToggle->setVariant(Button::Variant::kGhost);
-    advancedToggle->setIcon(Icon::kChevronDown);
-    advancedToggle->setCompact(true);
-    advancedToggle->setCheckable(true);
-    layout->insertWidget(qMax(0, layout->count() - 1), advancedToggle, 0, Qt::AlignLeft);
-
-    auto* tools = new QWidget(home);
-    tools->hide();
-    auto* toolsLayout = new FlowLayout(tools);
-    toolsLayout->setContentsMargins(0, 0, 0, 0);
-    toolsLayout->setSpacing(theme.scaled(t.spaceSm));
-    m_comparisonEntry = new Button(QStringLiteral("本地文件夹对比"), tools);
-    m_comparisonEntry->setObjectName(QStringLiteral("syncOpenComparison"));
-    m_comparisonEntry->setVariant(Button::Variant::kSecondary);
-    m_comparisonEntry->setIcon(Icon::kArrowRight);
-    toolsLayout->addWidget(m_comparisonEntry);
-    m_legacyEntry = new Button(QStringLiteral("旧版客户端接收"), tools);
-    m_legacyEntry->setObjectName(QStringLiteral("syncOpenLegacy"));
-    m_legacyEntry->setVariant(Button::Variant::kSecondary);
-    m_legacyEntry->setIcon(Icon::kArrowRight);
-    toolsLayout->addWidget(m_legacyEntry);
-    connect(advancedToggle, &QAbstractButton::toggled, this, [advancedToggle, tools](bool checked) {
-        tools->setVisible(checked);
-        advancedToggle->setIcon(checked ? Icon::kChevronUp : Icon::kChevronDown);
-    });
-    layout->insertWidget(qMax(0, layout->count() - 1), tools);
     return body;
 }
 

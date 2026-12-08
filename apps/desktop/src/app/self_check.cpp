@@ -368,22 +368,10 @@ SelfCheckReport runSelfCheck(MainWindow* window, bool withDemoData) {
         QString details;
         window->showPageByKey(QStringLiteral("sync"));
         auto* page = window->syncPage();
-        auto* entry = page->findChild<Button*>(QStringLiteral("syncOpenComparison"));
-        auto* back = page->findChild<Button*>(QStringLiteral("syncComparisonBack"));
         auto* home = page->findChild<QWidget*>(QStringLiteral("syncHomeView"));
-        auto* legacyEntry = page->findChild<Button*>(QStringLiteral("syncOpenLegacy"));
-        auto* legacyBack = page->findChild<Button*>(QStringLiteral("syncLegacyBack"));
         const bool startsOnHome = home && home->isVisible() && viewport && !viewport->isVisible();
-        if (entry) entry->click();
-        const bool opensComparison = back && back->isVisible() && viewport && viewport->isVisible();
-        if (back) back->click();
-        const bool returnsToHome = entry && entry->isVisible() && entry->hasFocus();
-        if (legacyEntry) legacyEntry->click();
-        const bool opensCompatibility = legacyBack && legacyBack->isVisible() && home && !home->isVisible();
-        if (legacyBack) legacyBack->click();
-        recorder.check(startsOnHome && opensComparison && returnsToHome &&
-                       opensCompatibility && legacyEntry && legacyEntry->hasFocus(),
-                       QStringLiteral("设备与同步默认打开主页，次级页面可返回并恢复焦点"));
+        recorder.check(startsOnHome,
+                       QStringLiteral("设备与同步默认打开主页"));
         page->showDirectoryComparison();
         window->resize(1200, 800);
         for (const auto mode : {ThemeMode::kLight, ThemeMode::kDark}) {
