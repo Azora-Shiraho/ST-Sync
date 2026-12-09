@@ -36,6 +36,7 @@
 #include "app/settings.hpp"
 #include "app/theme.hpp"
 #include "engine/archive_package.hpp"
+#include "runtime/component_prepare.hpp"
 #include "engine/git_mirror_policy.hpp"
 #include "engine/install_plan.hpp"
 #include "engine/toolchain.hpp"
@@ -554,11 +555,29 @@ void InstallPage::buildRuntimeCard(QWidget* container, QVBoxLayout* content) {
     }
     body->addWidget(rowsBox);
 
+#ifdef Q_OS_WIN
+    auto* prepareRow = new QWidget(section);
+    auto* prepareLayout = new QHBoxLayout(prepareRow);
+    prepareLayout->setContentsMargins(0, theme.scaled(6.0), 0, 0);
+    prepareLayout->setSpacing(theme.scaled(10.0));
+    m_prepareToolsBtn = new Button(QStringLiteral("下载缺少的环境"), prepareRow);
+    m_prepareToolsBtn->setObjectName(QStringLiteral("prepareMissingToolsButton"));
+    m_prepareToolsBtn->setIcon(Icon::kDownload);
+    m_prepareToolsBtn->hide();
+    connect(m_prepareToolsBtn, &QAbstractButton::clicked, this, [this] { startPrepareMissingTools(); });
+    prepareLayout->addWidget(m_prepareToolsBtn, 0, Qt::AlignVCenter);
+    m_prepareToolsStatus = new Label(QString(), TextRole::kCaption, prepareRow);
+    m_prepareToolsStatus->setWordWrap(true);
+    m_prepareToolsStatus->hide();
+    prepareLayout->addWidget(m_prepareToolsStatus, 1, Qt::AlignVCenter);
+    body->addWidget(prepareRow);
+#endif
+
     content->insertWidget(qMax(0, content->count() - 1), section);
 }
 
 void InstallPage::refreshRuntimeTools() {
-    auto updateTool = [](ToolKind kind, Label* detail) {
+    auto updateTool = [](ToolKind kind, Label* detail) -> bool {
         ToolQuery query;
         query.kind = kind;
         const ToolInfo info = locate_tool(query);
@@ -568,23 +587,106 @@ void InstallPage::refreshRuntimeTools() {
             detail->setRole(TextRole::kCaption);
             detail->setText(ver.isEmpty() ? exe : ver);
             detail->setToolTip(exe);
+            return true;
         } else {
             detail->setRole(TextRole::kWarning);
-            detail->setText(QStringLiteral("未检测到，请先安装后再继续"));
+            detail->setText(QStringLiteral("未检测到，可点击下方按钮下载或自行安装"));
             detail->setToolTip(QString());
+            return false;
         }
     };
+    bool nodeOk = true;
+    bool gitOk = true;
     if (m_nodePath != nullptr) {
-        updateTool(ToolKind::kNode, m_nodePath);
+        nodeOk = updateTool(ToolKind::kNode, m_nodePath);
     }
     if (m_gitPath != nullptr) {
-        updateTool(ToolKind::kGit, m_gitPath);
+        gitOk = updateTool(ToolKind::kGit, m_gitPath);
     }
     if (m_defaultInstallDirValue != nullptr) {
         const QString defaultRoot = QDir::toNativeSeparators(default_tavern_install_root());
         m_defaultInstallDirValue->setText(defaultRoot);
         m_defaultInstallDirValue->setToolTip(defaultRoot);
     }
+    if (m_prepareToolsBtn != nullptr) {
+        const bool missing = !nodeOk || !gitOk;
+        m_prepareToolsBtn->setVisible(missing || m_preparingTools);
+        m_prepareToolsBtn->setEnabled(!m_preparingTools);
+    }
+}
+
+void InstallPage::startPrepareMissingTools() {
+#ifdef Q_OS_WIN
+    if (m_preparingTools) return;
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("下载缺少的运行环境？"),
+        QStringLiteral("将从官方来源下载并校验兼容版 Git / Node.js，存放到 ST-Sync 独立组件目录，不会修改或覆盖系统已有环境。是否继续？"),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    if (answer != QMessageBox::Yes) return;
+
+    m_preparingTools = true;
+    if (m_prepareToolsBtn != nullptr) {
+        m_prepareToolsBtn->setEnabled(false);
+        m_prepareToolsBtn->setText(QStringLiteral("正在准备环境…"));
+    }
+    if (m_prepareToolsStatus != nullptr) {
+        m_prepareToolsStatus->setRole(TextRole::kCaption);
+        m_prepareToolsStatus->setText(QStringLiteral("正在检查并下载缺少的组件…"));
+        m_prepareToolsStatus->show();
+    }
+
+    InstallRequest req;
+    req.source = InstallSource::kOfficialGit;
+    req.prepare_missing_tools = true;
+    apply_global_network_settings(&req, true);
+    QPointer<InstallPage> guard(this);
+    auto* thread = QThread::create([guard, req] {
+        InstallTools tools = locate_install_tools(req);
+        const QString err = prepare_missing_components(
+            req, &tools, [] { return false; },
+            [guard](const QString& msg) {
+                if (!guard) return;
+                QMetaObject::invokeMethod(
+                    guard,
+                    [guard, msg] {
+                        if (guard && guard->m_prepareToolsStatus != nullptr) {
+                            guard->m_prepareToolsStatus->setText(msg);
+                            guard->m_prepareToolsStatus->show();
+                        }
+                    },
+                    Qt::QueuedConnection);
+            });
+        if (!guard) return;
+        QMetaObject::invokeMethod(
+            guard,
+            [guard, err] {
+                if (!guard) return;
+                guard->m_preparingTools = false;
+                if (guard->m_prepareToolsBtn != nullptr) {
+                    guard->m_prepareToolsBtn->setText(QStringLiteral("下载缺少的环境"));
+                }
+                guard->refreshRuntimeTools();
+                if (err.isEmpty()) {
+                    if (guard->m_prepareToolsStatus != nullptr) {
+                        guard->m_prepareToolsStatus->hide();
+                    }
+                    ToastHost::show(guard, QStringLiteral("运行环境已就绪"),
+                                    QStringLiteral("已成功下载并校验所需组件，可继续安装或启动酒馆。"),
+                                    ToastTone::kSuccess);
+                } else {
+                    if (guard->m_prepareToolsStatus != nullptr) {
+                        guard->m_prepareToolsStatus->setRole(TextRole::kWarning);
+                        guard->m_prepareToolsStatus->setText(err);
+                        guard->m_prepareToolsStatus->show();
+                    }
+                    ToastHost::show(guard, QStringLiteral("环境准备失败"), err, ToastTone::kWarning);
+                }
+            },
+            Qt::QueuedConnection);
+    });
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
+#endif
 }
 
 void InstallPage::buildLockedCard(QWidget* container, QVBoxLayout* content) {

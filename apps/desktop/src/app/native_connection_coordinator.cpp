@@ -95,6 +95,28 @@ void NativeConnectionCoordinator::refreshStoppedBootstrap() {
                     if (!ok || phase == QStringLiteral("complete")) {
                         m_stoppedJob.clear(); m_stoppedLease.reset();
                         emit bootstrapFinished(job, ok, ok ? QString{} : QStringLiteral("capture_failed"), detail);
+                        if (ok && phase == QStringLiteral("complete") && m_stoppedSession &&
+                            m_profile.scope.kind != core::ScopeKind::kTavernOnly) {
+                            if (!m_extrasSync) {
+                                m_extrasSync = std::make_unique<AttachedExtrasSync>(this);
+                            }
+                            m_extrasSync->start(*m_stoppedSession, m_profile,
+                                                [this](int uploaded, int downloaded, const QString& err) {
+                                                    if (!err.isEmpty()) {
+                                                        qWarning("Bootstrap AttachedExtrasSync warning: %s", qPrintable(err));
+                                                    } else if (uploaded > 0 || downloaded > 0) {
+                                                        if (auto* host = qobject_cast<QWidget*>(parent())) {
+                                                            ToastHost::show(
+                                                                host,
+                                                                QStringLiteral("附加目录已同步"),
+                                                                QStringLiteral("初始化后已同步附加文件（上传 %1，下载 %2）")
+                                                                    .arg(uploaded)
+                                                                    .arg(downloaded),
+                                                                ToastTone::kSuccess);
+                                                        }
+                                                    }
+                                                });
+                        }
                     }
                 });
                 QString detail;

@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QLockFile>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QTemporaryDir>
@@ -26,6 +27,7 @@ namespace stsync::desktop {
 namespace {
 QString prepare(const QString& root, const QString& id, const QString& url,
                 const QByteArray& digest, const QStringList& entries,
+                const std::string& proxyUrl,
                 const std::function<bool()>& cancelled) {
     if (cancelled && cancelled()) return QStringLiteral("组件准备已取消，可以重新开始。");
     const QString destination = QDir(root).filePath(id);
@@ -38,6 +40,17 @@ QString prepare(const QString& root, const QString& id, const QString& url,
     QFile file(archive);
     if (!file.open(QIODevice::WriteOnly)) return QStringLiteral("无法写入组件下载文件。");
     QNetworkAccessManager network;
+    if (!proxyUrl.empty()) {
+        const QUrl parsed = QUrl::fromUserInput(QString::fromUtf8(proxyUrl.data(), static_cast<qsizetype>(proxyUrl.size())));
+        if (parsed.isValid() && !parsed.host().isEmpty() && parsed.port() > 0) {
+            const auto proxyType = parsed.scheme().startsWith(QLatin1String("socks"), Qt::CaseInsensitive)
+                ? QNetworkProxy::Socks5Proxy
+                : QNetworkProxy::HttpProxy;
+            QNetworkProxy proxy(proxyType, parsed.host(), static_cast<quint16>(parsed.port()),
+                                parsed.userName(), parsed.password());
+            network.setProxy(proxy);
+        }
+    }
     QNetworkRequest request{QUrl(url)};
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setTransferTimeout(30000);
@@ -168,7 +181,7 @@ QString prepare_missing_components(const InstallRequest& request, InstallTools* 
         if (progress) progress(QStringLiteral("正在从 Git for Windows 官方源下载并校验 Git 2.56.0.4…"));
         const QString error = prepare(root, QStringLiteral("git-2.56.0.4"),
             QStringLiteral("https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/MinGit-2.56.0.4-64-bit.zip"),
-            "e3bf78351fe777fba47ddee5950082f8a98bb0f02604fdc7ba3ee2cb68ffa877", {QStringLiteral("cmd/git.exe")}, cancelled);
+            "e3bf78351fe777fba47ddee5950082f8a98bb0f02604fdc7ba3ee2cb68ffa877", {QStringLiteral("cmd/git.exe")}, request.proxy, cancelled);
         if (!error.isEmpty()) return error;
     }
     if (!tools->node.ok() || !tools->npm.ok()) {
@@ -176,7 +189,7 @@ QString prepare_missing_components(const InstallRequest& request, InstallTools* 
         const QString error = prepare(root, QStringLiteral("node-24.22.1"),
             QStringLiteral("https://nodejs.org/dist/v24.22.1/node-v24.22.1-win-x64.zip"),
             "d2046d28c2c3dcd211ac5145c0bf30e2047ef9dfb306693c8c6e2eccd8b95fa5",
-            {QStringLiteral("node-v24.22.1-win-x64/node.exe"), QStringLiteral("node-v24.22.1-win-x64/npm.cmd"), QStringLiteral("node-v24.22.1-win-x64/node_modules/npm/bin/npm-cli.js")}, cancelled);
+            {QStringLiteral("node-v24.22.1-win-x64/node.exe"), QStringLiteral("node-v24.22.1-win-x64/npm.cmd"), QStringLiteral("node-v24.22.1-win-x64/node_modules/npm/bin/npm-cli.js")}, request.proxy, cancelled);
         if (!error.isEmpty()) return error;
     }
     *tools = locate_install_tools(request);

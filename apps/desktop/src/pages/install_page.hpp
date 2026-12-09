@@ -93,6 +93,7 @@ signals:
 private:
     void buildRuntimeCard(QWidget* container, QVBoxLayout* content);
     void refreshRuntimeTools();
+    void startPrepareMissingTools();
     void buildLockedCard(QWidget* container, QVBoxLayout* content);
     void buildConfigEntryCard(QWidget* container, QVBoxLayout* content);
     void buildConfigSubpage();
@@ -252,6 +253,9 @@ private:
     Label* m_nodePath = nullptr;
     Label* m_gitPath = nullptr;
     Label* m_defaultInstallDirValue = nullptr;
+    Button* m_prepareToolsBtn = nullptr;
+    Label* m_prepareToolsStatus = nullptr;
+    bool m_preparingTools = false;
     StatusPill* m_detectionPill = nullptr;
     Label* m_blockers = nullptr;
     Label* m_resultText = nullptr;

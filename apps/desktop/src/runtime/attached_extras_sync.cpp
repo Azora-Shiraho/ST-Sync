@@ -33,12 +33,67 @@ QString sha256_file(const QString& absPath) {
     return QString::fromLatin1(hash.result().toHex());
 }
 
-void scan_extra_folder(const QString& topName, const QString& absRoot,
+bool is_safe_extra_relative(const QString& rel) {
+    if (rel.isEmpty() || rel.size() > 1024 || QDir::isAbsolutePath(rel) || rel.contains(QLatin1Char(':'))) {
+        return false;
+    }
+    const QString norm = QString(rel).replace(QLatin1Char('\\'), QLatin1Char('/'));
+    if (norm.startsWith(QLatin1Char('/')) || norm.endsWith(QLatin1Char('/'))) {
+        return false;
+    }
+    const QStringList parts = norm.split(QLatin1Char('/'));
+    for (const QString& seg : parts) {
+        if (seg.isEmpty() || seg == QLatin1String(".") || seg == QLatin1String("..") ||
+            seg.startsWith(QLatin1Char('.'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool is_canonical_inside(const QString& rootCanonical, const QString& candidatePath) {
+    if (rootCanonical.isEmpty() || candidatePath.isEmpty()) return false;
+    const QFileInfo info(candidatePath);
+    if (info.isSymLink()) return false;
+    const QString candCanonical = info.exists()
+        ? QDir::cleanPath(info.canonicalFilePath())
+        : QDir::cleanPath(candidatePath);
+    if (candCanonical.isEmpty()) return false;
+    const QString prefix = rootCanonical.endsWith(QLatin1Char('/'))
+        ? rootCanonical
+        : (rootCanonical + QLatin1Char('/'));
+#ifdef _WIN32
+    return candCanonical.startsWith(prefix, Qt::CaseInsensitive);
+#else
+    return candCanonical.startsWith(prefix);
+#endif
+}
+
+bool has_symlink_ancestor_inside(const QString& rootCanonical, const QString& targetPath) {
+    QDir cur(QFileInfo(targetPath).absolutePath());
+    for (int depth = 0; depth < 64; ++depth) {
+        const QString curPath = QDir::cleanPath(cur.absolutePath());
+#ifdef _WIN32
+        if (curPath.compare(rootCanonical, Qt::CaseInsensitive) == 0) return false;
+#else
+        if (curPath == rootCanonical) return false;
+#endif
+        const QFileInfo info(curPath);
+        if (info.exists() && info.isSymLink()) return true;
+        if (!cur.cdUp()) break;
+    }
+    return false;
+}
+
+void scan_extra_folder(const QString& topName, const QString& absRoot, const QString& rootCanonical,
                        QHash<QString, QPair<QString, QPair<qint64, QPair<qint64, QString>>>>& out) {
     static const QSet<QString> kSkipDirs = {
         QStringLiteral(".git"), QStringLiteral("node_modules"), QStringLiteral(".stsync"),
         QStringLiteral("_sync-report"), QStringLiteral(".cache"), QStringLiteral(".github"),
+        QStringLiteral("backups"), QStringLiteral("vectors"), QStringLiteral("thumbnails"),
+        QStringLiteral("_storage"),
     };
+    if (!is_canonical_inside(rootCanonical, absRoot)) return;
     QVector<QPair<QString, QString>> stack;
     stack.append({absRoot, topName});
     while (!stack.isEmpty()) {
@@ -47,16 +102,18 @@ void scan_extra_folder(const QString& topName, const QString& absRoot,
         const QFileInfoList entries = dir.entryInfoList(
             QDir::AllEntries | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name);
         for (const QFileInfo& info : entries) {
+            if (info.isSymLink()) continue;
             const QString name = info.fileName();
-            if (name == QLatin1String(".DS_Store") || name == QLatin1String(".nomedia") ||
-                name.endsWith(QLatin1String(".stsync-part"))) {
+            if (name.startsWith(QLatin1Char('.')) || name.endsWith(QLatin1String(".stsync-part"))) {
                 continue;
             }
             const QString rel = relPrefix + QLatin1Char('/') + name;
             if (info.isDir()) {
-                if (kSkipDirs.contains(name)) continue;
+                if (kSkipDirs.contains(name.toLower())) continue;
+                if (!is_canonical_inside(rootCanonical, info.absoluteFilePath())) continue;
                 stack.append({info.absoluteFilePath(), rel});
             } else if (info.isFile()) {
+                if (!is_canonical_inside(rootCanonical, info.absoluteFilePath())) continue;
                 const QString digest = sha256_file(info.absoluteFilePath());
                 out.insert(rel, {info.absoluteFilePath(),
                                  {info.size(), {info.lastModified().toMSecsSinceEpoch(), digest}}});
@@ -85,7 +142,10 @@ bool AttachedExtrasSync::start(NativeSession& session, const Profile& profile, D
     if (profile.data_space_root.empty() || profile.scope.kind == core::ScopeKind::kTavernOnly) {
         return false;
     }
-    m_dataSpaceRoot = QDir::cleanPath(text_utf8(profile.data_space_root));
+    m_dataSpaceRoot = QDir::cleanPath(QFileInfo(text_utf8(profile.data_space_root)).canonicalFilePath());
+    if (m_dataSpaceRoot.isEmpty() || QFileInfo(m_dataSpaceRoot).isSymLink()) {
+        return false;
+    }
     m_extraRoots.clear();
 
     QString tavernTopAncestor;
@@ -97,21 +157,29 @@ bool AttachedExtrasSync::start(NativeSession& session, const Profile& profile, D
     if (profile.scope.kind == core::ScopeKind::kWholeMaterialSpace) {
         const QDir root(m_dataSpaceRoot);
         for (const QFileInfo& info : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+            if (info.isSymLink()) continue;
             const QString name = info.fileName();
-            if (name == tavernTopAncestor || name == QLatin1String(".git") ||
-                name == QLatin1String(".stsync") || name == QLatin1String("_sync-report") ||
-                name == QLatin1String("node_modules")) {
+            const QString lower = name.toLower();
+            if (name == tavernTopAncestor || name.startsWith(QLatin1Char('.')) ||
+                lower == QLatin1String("_sync-report") || lower == QLatin1String("node_modules") ||
+                lower == QLatin1String("backups") || lower == QLatin1String("vectors") ||
+                lower == QLatin1String("thumbnails") || lower == QLatin1String("_storage")) {
                 continue;
             }
-            m_extraRoots.insert(name, info.absoluteFilePath());
+            if (is_canonical_inside(m_dataSpaceRoot, info.absoluteFilePath())) {
+                m_extraRoots.insert(name, info.canonicalFilePath());
+            }
         }
     } else if (profile.scope.kind == core::ScopeKind::kTavernWithExtras) {
         for (const std::string& extra : profile.scope.extras) {
             const QString rel = text_utf8(extra).trimmed().replace(QLatin1Char('\\'), QLatin1Char('/'));
-            if (rel.isEmpty() || rel.contains(QLatin1String(".."))) continue;
+            if (!is_safe_extra_relative(rel)) continue;
             const QString abs = QDir::cleanPath(QDir(m_dataSpaceRoot).filePath(rel));
-            if (QFileInfo(abs).isDir()) {
-                m_extraRoots.insert(rel, abs);
+            const QFileInfo info(abs);
+            if (info.isDir() && !info.isSymLink() &&
+                is_canonical_inside(m_dataSpaceRoot, abs) &&
+                !has_symlink_ancestor_inside(m_dataSpaceRoot, abs)) {
+                m_extraRoots.insert(rel, info.canonicalFilePath());
             }
         }
     }
@@ -157,7 +225,7 @@ void AttachedExtrasSync::onMessage(const QJsonObject& msg) {
         for (const QJsonValue& v : arr) {
             const QJsonObject obj = v.toObject();
             const QString rel = obj.value(QStringLiteral("path")).toString();
-            if (rel.isEmpty() || rel.contains(QLatin1String(".."))) continue;
+            if (!is_safe_extra_relative(rel)) continue;
             phoneFiles.insert(rel, {
                 obj.value(QStringLiteral("size")).toInteger(),
                 obj.value(QStringLiteral("mtime")).toInteger(),
@@ -168,7 +236,7 @@ void AttachedExtrasSync::onMessage(const QJsonObject& msg) {
         // 2) Scan PC extra directories
         QHash<QString, QPair<QString, QPair<qint64, QPair<qint64, QString>>>> pcFiles;
         for (auto it = m_extraRoots.constBegin(); it != m_extraRoots.constEnd(); ++it) {
-            scan_extra_folder(it.key(), it.value(), pcFiles);
+            scan_extra_folder(it.key(), it.value(), m_dataSpaceRoot, pcFiles);
         }
 
         // 3) Build bidirectional queue (newer wins on mismatch)
@@ -186,12 +254,22 @@ void AttachedExtrasSync::onMessage(const QJsonObject& msg) {
         }
         for (auto it = phoneFiles.constBegin(); it != phoneFiles.constEnd(); ++it) {
             const QString& rel = it.key();
-            const QString topDir = rel.section(QLatin1Char('/'), 0, 0);
-            if (!m_extraRoots.contains(topDir)) continue;
+            bool insideConfiguredExtra = false;
+            for (auto er = m_extraRoots.constBegin(); er != m_extraRoots.constEnd(); ++er) {
+                if (rel.startsWith(er.key() + QLatin1Char('/'))) {
+                    insideConfiguredExtra = true;
+                    break;
+                }
+            }
+            if (!insideConfiguredExtra) continue;
             auto pc = pcFiles.constFind(rel);
             if (pc == pcFiles.constEnd() ||
                 (pc->second.second.second != it.value().sha256 && it.value().mtime > pc->second.second.first)) {
                 const QString abs = QDir::cleanPath(QDir(m_dataSpaceRoot).filePath(rel));
+                if (!is_canonical_inside(m_dataSpaceRoot, abs) ||
+                    has_symlink_ancestor_inside(m_dataSpaceRoot, abs)) {
+                    continue;
+                }
                 m_queue.append({false, rel, abs, it.value().size, it.value().mtime, 0});
             }
         }
