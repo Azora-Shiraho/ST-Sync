@@ -16,6 +16,7 @@
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QProgressBar>
 #include <QPropertyAnimation>
 #include <QSaveFile>
@@ -630,37 +631,420 @@ void SetupDialog::setProfileCommitter(std::function<bool(const Profile&, QString
     m_profileCommitter = std::move(committer);
 }
 
+namespace {
+
+class WelcomeHeroStage final : public QWidget {
+public:
+    explicit WelcomeHeroStage(std::function<void(int)> onStageChanged, QWidget* parent = nullptr)
+        : QWidget(parent), m_onStageChanged(std::move(onStageChanged)) {
+        const Theme& theme = Theme::instance();
+        setFixedSize(theme.scaled(260.0), theme.scaled(112.0));
+        setCursor(Qt::PointingHandCursor);
+        setToolTip(QStringLiteral("点击切换图标动画"));
+
+        // Deterministic orbital micro-particles (circles, 4-point sparkles, pills).
+        constexpr double kPi = 3.14159265358979323846;
+        for (int i = 0; i < 20; ++i) {
+            Particle p;
+            p.baseAngle = (2.0 * kPi * i) / 20.0 + (i % 3) * 0.17;
+            p.orbitRx = 46.0 + (i % 5) * 14.5;
+            p.orbitRy = 28.0 + ((i * 7) % 4) * 7.0;
+            p.speed = (i % 2 == 0 ? 1.0 : -1.0) * (0.22 + (i % 4) * 0.08);
+            p.size = 2.0 + (i % 3) * 1.15;
+            p.phase = i * 0.73;
+            p.kind = i % 3;
+            p.warm = (i % 4 == 0);
+            m_particles.push_back(p);
+        }
+
+        m_timer = new QTimer(this);
+        m_timer->setTimerType(Qt::PreciseTimer);
+        m_timer->setInterval(16);
+        connect(m_timer, &QTimer::timeout, this, [this] { onTick(); });
+
+        connect(&Theme::instance(), &Theme::changed, this, [this] {
+            if (Theme::instance().reduceMotion()) {
+                m_timer->stop();
+                m_morphing = false;
+                m_currentIdx = 0;
+                m_nextIdx = 0;
+                m_burstProgress = 1.0;
+                if (m_onStageChanged) m_onStageChanged(0);
+            } else if (isVisible() && !m_timer->isActive()) {
+                m_clock.restart();
+                m_timer->start();
+            }
+            update();
+        });
+    }
+
+protected:
+    void showEvent(QShowEvent* event) override {
+        QWidget::showEvent(event);
+        if (!Theme::instance().reduceMotion()) {
+            m_clock.restart();
+            m_lastTickMs = 0;
+            m_dwellSec = 0.0;
+            m_burstProgress = 0.0;
+            m_timer->start();
+        }
+        update();
+    }
+
+    void hideEvent(QHideEvent* event) override {
+        QWidget::hideEvent(event);
+        m_timer->stop();
+    }
+
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton && !Theme::instance().reduceMotion()) {
+            triggerNextMorph();
+            event->accept();
+            return;
+        }
+        QWidget::mousePressEvent(event);
+    }
+
+    void paintEvent(QPaintEvent*) override {
+        const Theme& theme = Theme::instance();
+        const ThemeTokens& t = theme.tokens();
+        const bool reduced = theme.reduceMotion();
+        const bool dark = theme.isDark();
+
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF bounds(rect());
+        const QPointF c = bounds.center();
+        const double s = static_cast<double>(theme.scaled(100.0)) / 100.0;
+
+        // 1. Ambient breathing dual-tone radial glow behind the hero emblem.
+        const double breathe = reduced ? 0.5 : (0.5 + 0.5 * std::sin(m_elapsedSec * 1.45));
+        const double haloRadius = (56.0 + 6.0 * breathe) * s;
+        QRadialGradient accentGlow(c + QPointF(-10.0 * s * std::cos(m_elapsedSec * 0.7), 0.0), haloRadius);
+        QColor g1 = t.accent;
+        g1.setAlphaF(dark ? (0.24 + 0.08 * breathe) : (0.14 + 0.06 * breathe));
+        QColor g1End = t.accent;
+        g1End.setAlphaF(0.0);
+        accentGlow.setColorAt(0.0, g1);
+        accentGlow.setColorAt(1.0, g1End);
+        p.setPen(Qt::NoPen);
+        p.setBrush(accentGlow);
+        p.drawEllipse(c, haloRadius, haloRadius * 0.76);
+
+        QColor warmTint = dark ? QColor(0x9A, 0x7B, 0xFF) : QColor(0x63, 0x8F, 0xFF);
+        QRadialGradient warmGlow(c + QPointF(14.0 * s * std::sin(m_elapsedSec * 0.6), -4.0 * s),
+                                 44.0 * s);
+        warmTint.setAlphaF(dark ? 0.16 : 0.09);
+        QColor warmEnd = warmTint;
+        warmEnd.setAlphaF(0.0);
+        warmGlow.setColorAt(0.0, warmTint);
+        warmGlow.setColorAt(1.0, warmEnd);
+        p.setBrush(warmGlow);
+        p.drawEllipse(c + QPointF(12.0 * s, -2.0 * s), 44.0 * s, 34.0 * s);
+
+        // 2. Expanding spring ring ripple on morph burst.
+        if (!reduced && m_burstProgress < 1.0) {
+            const double ease = 1.0 - std::pow(1.0 - m_burstProgress, 3.0);
+            const double ringR = (34.0 + 38.0 * ease) * s;
+            QColor ringCol = t.accent;
+            ringCol.setAlphaF((1.0 - ease) * (dark ? 0.45 : 0.34));
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(ringCol, std::max(1.0, (2.2 - 1.2 * ease) * s)));
+            p.drawEllipse(c, ringR, ringR * 0.88);
+        }
+
+        // 3. Orbital luminous micro-particles (circles, 4-point sparkles, tiny pills).
+        if (!reduced) {
+            const double burstBoost =
+                m_burstProgress < 1.0 ? (std::sin(m_burstProgress * 3.14159265) * 10.0) : 0.0;
+            for (const Particle& pt : m_particles) {
+                const double angle = pt.baseAngle + m_elapsedSec * pt.speed;
+                const double wobble = 1.0 + 0.08 * std::sin(m_elapsedSec * 1.9 + pt.phase);
+                const double rx = (pt.orbitRx + burstBoost) * wobble * s;
+                const double ry = (pt.orbitRy + burstBoost * 0.55) * wobble * s;
+                const QPointF pos(c.x() + std::cos(angle) * rx, c.y() + std::sin(angle) * ry);
+                const double twinkle = 0.42 + 0.58 * (0.5 + 0.5 * std::sin(m_elapsedSec * 2.6 + pt.phase));
+                QColor col = pt.warm ? (dark ? QColor(0xB8, 0xA8, 0xFF) : QColor(0x5E, 0x5C, 0xE6))
+                                     : t.accent;
+                col.setAlphaF(twinkle * (dark ? 0.65 : 0.50));
+                p.setPen(Qt::NoPen);
+                p.setBrush(col);
+                const double r = pt.size * s * (0.85 + 0.25 * twinkle);
+                if (pt.kind == 0) {
+                    p.drawEllipse(pos, r, r);
+                } else if (pt.kind == 1) {
+                    drawSparkle(p, pos, r * 1.65);
+                } else {
+                    p.save();
+                    p.translate(pos);
+                    p.rotate(angle * 180.0 / 3.14159265);
+                    p.drawRoundedRect(QRectF(-r * 1.6, -r * 0.55, r * 3.2, r * 1.1), r * 0.55, r * 0.55);
+                    p.restore();
+                }
+            }
+        }
+
+        // 4. Central Apple-style rounded squircle tile with subtle spring breathe.
+        const double tileBase = 68.0 * s;
+        const double morphPulse = (!reduced && m_morphing)
+                                      ? (1.0 + 0.055 * std::sin(m_morphT * 3.14159265))
+                                      : 1.0;
+        const double tileSize = tileBase * morphPulse;
+        const QRectF tileRect(c.x() - tileSize * 0.5, c.y() - tileSize * 0.5, tileSize, tileSize);
+        const double tileRadius = 18.0 * s;
+
+        // Soft drop shadow
+        QColor shadowCol(0, 0, 0, dark ? 70 : 28);
+        p.setPen(Qt::NoPen);
+        p.setBrush(shadowCol);
+        p.drawRoundedRect(tileRect.translated(0, 4.0 * s), tileRadius, tileRadius);
+
+        // Tile fill (warm cream for brand mark, crisp elevated glass for feature icons)
+        const bool showingBrand = (!m_morphing && m_currentIdx == 0) ||
+                                  (m_morphing && ((m_morphT < 0.5 && m_currentIdx == 0) ||
+                                                  (m_morphT >= 0.5 && m_nextIdx == 0)));
+        QColor tileBg = dark ? (showingBrand ? QColor(0x23, 0x28, 0x38) : QColor(0x1E, 0x25, 0x36))
+                             : (showingBrand ? QColor(0xF4, 0xEF, 0xE6) : QColor(0xF3, 0xF7, 0xFF));
+        p.setBrush(tileBg);
+        QColor rimCol = t.accent;
+        rimCol.setAlphaF(dark ? (0.30 + 0.12 * breathe) : (0.18 + 0.10 * breathe));
+        p.setPen(QPen(rimCol, std::max(1.0, 1.1 * s)));
+        p.drawRoundedRect(tileRect, tileRadius, tileRadius);
+
+        // 5. Kinetic icon morph inside the squircle (pure floating-point vector paths).
+        const double iconBox = 36.0 * s;
+        if (reduced || !m_morphing) {
+            drawEmblem(p, m_currentIdx, c, iconBox, 1.0, 1.0, 0.0, dark, t.accent);
+        } else {
+            // Outgoing icon: 0.0 -> 0.44
+            if (m_morphT < 0.46) {
+                const double u = std::clamp(m_morphT / 0.46, 0.0, 1.0);
+                const double ease = u * u;
+                const double scale = 1.0 - 0.42 * ease;
+                const double rot = -22.0 * ease;
+                const double alpha = 1.0 - ease;
+                drawEmblem(p, m_currentIdx, c, iconBox, scale, alpha, rot, dark, t.accent);
+            }
+            // Incoming icon: 0.28 -> 1.0 with crisp spring overshoot
+            if (m_morphT > 0.28) {
+                const double u = std::clamp((m_morphT - 0.28) / 0.72, 0.0, 1.0);
+                const double overshoot = 1.0 + 0.12 * std::sin(u * 3.14159265) * (1.0 - u * 0.45);
+                const double easeOut = 1.0 - std::pow(1.0 - u, 3.0);
+                const double scale = (0.48 + 0.52 * easeOut) * overshoot;
+                const double rot = 26.0 * (1.0 - easeOut);
+                const double alpha = std::clamp(u * 1.45, 0.0, 1.0);
+                drawEmblem(p, m_nextIdx, c, iconBox, scale, alpha, rot, dark, t.accent);
+            }
+        }
+    }
+
+private:
+    struct Particle {
+        double baseAngle{0.0};
+        double orbitRx{50.0};
+        double orbitRy{30.0};
+        double speed{0.25};
+        double size{2.5};
+        double phase{0.0};
+        int kind{0};
+        bool warm{false};
+    };
+
+    void triggerNextMorph() {
+        m_currentIdx = m_morphing ? m_nextIdx : m_currentIdx;
+        m_nextIdx = (m_currentIdx + 1) % 4;
+        m_morphing = true;
+        m_morphT = 0.0;
+        m_dwellSec = 0.0;
+        m_burstProgress = 0.0;
+        if (m_onStageChanged) m_onStageChanged(m_nextIdx);
+    }
+
+    void onTick() {
+        const qint64 now = m_clock.elapsed();
+        const double dt = std::clamp((now - m_lastTickMs) / 1000.0, 0.0, 0.05);
+        m_lastTickMs = now;
+        m_elapsedSec += dt;
+        if (m_burstProgress < 1.0) {
+            m_burstProgress = std::min(1.0, m_burstProgress + dt / 0.78);
+        }
+        if (m_morphing) {
+            m_morphT += dt / 0.56;
+            if (m_morphT >= 1.0) {
+                m_morphT = 0.0;
+                m_morphing = false;
+                m_currentIdx = m_nextIdx;
+                m_dwellSec = 0.0;
+            }
+        } else {
+            m_dwellSec += dt;
+            if (m_dwellSec >= 2.35) {
+                triggerNextMorph();
+            }
+        }
+        update();
+    }
+
+    static void drawSparkle(QPainter& p, const QPointF& center, double radius) {
+        QPainterPath path;
+        const double inner = radius * 0.28;
+        path.moveTo(center.x(), center.y() - radius);
+        path.quadTo(center.x() + inner * 0.4, center.y() - inner * 0.4, center.x() + radius, center.y());
+        path.quadTo(center.x() + inner * 0.4, center.y() + inner * 0.4, center.x(), center.y() + radius);
+        path.quadTo(center.x() - inner * 0.4, center.y() + inner * 0.4, center.x() - radius, center.y());
+        path.quadTo(center.x() - inner * 0.4, center.y() - inner * 0.4, center.x(), center.y() - radius);
+        path.closeSubpath();
+        p.drawPath(path);
+    }
+
+    static void drawEmblem(QPainter& p, int index, const QPointF& center, double boxSize,
+                           double scale, double alpha, double rotDeg, bool dark, const QColor& accent) {
+        p.save();
+        p.setOpacity(std::clamp(alpha, 0.0, 1.0));
+        p.translate(center);
+        p.rotate(rotDeg);
+        p.scale(scale, scale);
+
+        const double u = boxSize / 24.0;
+        if (index == 0) {
+            // Pure-vector ST-Sync interlocking double-arc brand mark
+            const QColor ink = dark ? QColor(0xF0, 0xF3, 0xFA) : QColor(0x18, 0x25, 0x44);
+            QPen pen(ink, 3.1 * u, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+            p.setPen(pen);
+            p.setBrush(Qt::NoBrush);
+            // Upper-left C-hook
+            QPainterPath topLink;
+            topLink.moveTo(2.5 * u, -7.2 * u);
+            topLink.lineTo(-4.0 * u, -7.2 * u);
+            topLink.quadTo(-8.2 * u, -7.2 * u, -8.2 * u, -3.0 * u);
+            topLink.lineTo(-8.2 * u, 0.6 * u);
+            topLink.quadTo(-8.2 * u, 3.8 * u, -4.5 * u, 3.8 * u);
+            topLink.lineTo(-1.2 * u, 3.8 * u);
+            p.drawPath(topLink);
+            // Lower-right interlocking hook
+            QPainterPath botLink;
+            botLink.moveTo(-2.5 * u, 7.2 * u);
+            botLink.lineTo(4.0 * u, 7.2 * u);
+            botLink.quadTo(8.2 * u, 7.2 * u, 8.2 * u, 3.0 * u);
+            botLink.lineTo(8.2 * u, -0.6 * u);
+            botLink.quadTo(8.2 * u, -3.8 * u, 4.5 * u, -3.8 * u);
+            botLink.lineTo(1.2 * u, -3.8 * u);
+            p.drawPath(botLink);
+        } else if (index == 1) {
+            // Launch / Play emblem with subtle wave arc
+            QPen pen(accent, 2.2 * u, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+            p.setPen(pen);
+            QColor fill = accent;
+            fill.setAlphaF(dark ? 0.25 : 0.14);
+            p.setBrush(fill);
+            QPainterPath tri;
+            tri.moveTo(-5.5 * u, -7.2 * u);
+            tri.lineTo(7.5 * u, 0.0);
+            tri.lineTo(-5.5 * u, 7.2 * u);
+            tri.closeSubpath();
+            p.drawPath(tri);
+        } else if (index == 2) {
+            // Bidirectional Sync twin orbital arrows
+            QPen pen(accent, 2.2 * u, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+            p.setPen(pen);
+            p.setBrush(Qt::NoBrush);
+            const QRectF arcRect(-7.8 * u, -7.8 * u, 15.6 * u, 15.6 * u);
+            p.drawArc(arcRect, 25 * 16, 145 * 16);
+            p.drawArc(arcRect, 205 * 16, 145 * 16);
+            // Arrowheads
+            QPainterPath a1;
+            a1.moveTo(4.6 * u, -6.5 * u);
+            a1.lineTo(7.6 * u, -3.6 * u);
+            a1.lineTo(3.8 * u, -2.5 * u);
+            p.drawPath(a1);
+            QPainterPath a2;
+            a2.moveTo(-4.6 * u, 6.5 * u);
+            a2.lineTo(-7.6 * u, 3.6 * u);
+            a2.lineTo(-3.8 * u, 2.5 * u);
+            p.drawPath(a2);
+        } else {
+            // Backup Package isometric cube
+            QPen pen(accent, 2.0 * u, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+            p.setPen(pen);
+            QColor fill = accent;
+            fill.setAlphaF(dark ? 0.22 : 0.12);
+            p.setBrush(fill);
+            QPainterPath hex;
+            hex.moveTo(0.0, -8.5 * u);
+            hex.lineTo(7.8 * u, -4.2 * u);
+            hex.lineTo(7.8 * u, 4.2 * u);
+            hex.lineTo(0.0, 8.5 * u);
+            hex.lineTo(-7.8 * u, 4.2 * u);
+            hex.lineTo(-7.8 * u, -4.2 * u);
+            hex.closeSubpath();
+            p.drawPath(hex);
+            p.setBrush(Qt::NoBrush);
+            p.drawLine(QPointF(-7.8 * u, -4.2 * u), QPointF(0.0, 0.2 * u));
+            p.drawLine(QPointF(7.8 * u, -4.2 * u), QPointF(0.0, 0.2 * u));
+            p.drawLine(QPointF(0.0, 0.2 * u), QPointF(0.0, 8.5 * u));
+        }
+        p.restore();
+    }
+
+    std::function<void(int)> m_onStageChanged;
+    QVector<Particle> m_particles;
+    QTimer* m_timer = nullptr;
+    QElapsedTimer m_clock;
+    qint64 m_lastTickMs = 0;
+    double m_elapsedSec = 0.0;
+    double m_dwellSec = 0.0;
+    double m_morphT = 0.0;
+    double m_burstProgress = 1.0;
+    bool m_morphing = false;
+    int m_currentIdx = 0;
+    int m_nextIdx = 0;
+};
+
+}  // namespace
+
 void SetupDialog::buildWelcomeStep() {
     const Theme& theme = Theme::instance();
     const ThemeTokens& t = theme.tokens();
     auto* page = new QWidget(this);
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(theme.scaled(12.0), theme.scaled(8.0),
+    layout->setContentsMargins(theme.scaled(12.0), theme.scaled(4.0),
                                theme.scaled(12.0), theme.scaled(8.0));
-    layout->setSpacing(theme.scaled(18.0));
+    layout->setSpacing(theme.scaled(14.0));
 
-    // Centered real ST-Sync app emblem + title + warm subtitle (Apple What's New style)
+    // Centered kinetic Apple-style vector hero stage + title + warm subtitle
     auto* headerBox = new QWidget(page);
     auto* headerLayout = new QVBoxLayout(headerBox);
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(theme.scaled(6.0));
 
-    auto* logoLbl = new QLabel(headerBox);
-    const int logoPx = theme.scaled(64.0);
-    logoLbl->setFixedSize(logoPx, logoPx);
-    logoLbl->setAlignment(Qt::AlignCenter);
-    QPixmap appLogo(QStringLiteral(":/stsync/icons/stsync-128.png"));
-    if (!appLogo.isNull()) {
-        const qreal dpr = devicePixelRatioF();
-        appLogo = appLogo.scaled(QSize(static_cast<int>(logoPx * dpr), static_cast<int>(logoPx * dpr)),
-                                 Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        appLogo.setDevicePixelRatio(dpr);
-        logoLbl->setPixmap(appLogo);
-    } else {
-        logoLbl->setPixmap(iconPixmap(Icon::kTavern, theme.scaled(32.0), t.accent, devicePixelRatioF()));
-    }
-    headerLayout->addWidget(logoLbl, 0, Qt::AlignHCenter);
-    headerLayout->addSpacing(theme.scaled(12.0));
+    auto badges = std::make_shared<QVector<QLabel*>>();
+    auto updateBadgeHighlight = [badges](int stageIdx) {
+        const Theme& th = Theme::instance();
+        const ThemeTokens& tk = th.tokens();
+        const int activeRow = stageIdx - 1;  // 0 = brand mark, 1..3 = feature rows 0..2
+        for (int i = 0; i < badges->size(); ++i) {
+            QLabel* badge = badges->at(i);
+            if (badge == nullptr) continue;
+            const bool active = (i == activeRow);
+            QColor bg = tk.accentSoft;
+            if (active) {
+                bg = tk.accent;
+                bg.setAlphaF(th.isDark() ? 0.30 : 0.18);
+            }
+            QColor border = tk.accent;
+            border.setAlphaF(active ? 0.55 : 0.0);
+            badge->setStyleSheet(
+                QStringLiteral("QLabel { background: %1; border: 1.5px solid %2; border-radius: %3px; }")
+                    .arg(bg.name(QColor::HexArgb))
+                    .arg(border.name(QColor::HexArgb))
+                    .arg(th.scaled(11.0)));
+        }
+    };
+
+    auto* heroStage = new WelcomeHeroStage(updateBadgeHighlight, headerBox);
+    headerLayout->addWidget(heroStage, 0, Qt::AlignHCenter);
+    headerLayout->addSpacing(theme.scaled(4.0));
 
     auto* welcomeTitle = new Label(QStringLiteral("欢迎使用 ST-Sync"), TextRole::kTitle, headerBox);
     welcomeTitle->setAlignment(Qt::AlignCenter);
@@ -689,9 +1073,10 @@ void SetupDialog::buildWelcomeStep() {
 
     auto* listHost = new QWidget(page);
     auto* listLayout = new QVBoxLayout(listHost);
-    listLayout->setContentsMargins(theme.scaled(16.0), theme.scaled(6.0),
+    listLayout->setContentsMargins(theme.scaled(16.0), theme.scaled(4.0),
                                    theme.scaled(16.0), 0);
     listLayout->setSpacing(theme.scaled(16.0));
+    int rowIdx = 0;
     for (const Highlight& item : highlights) {
         auto* rowWidget = new QWidget(listHost);
         auto* row = new QHBoxLayout(rowWidget);
@@ -703,9 +1088,10 @@ void SetupDialog::buildWelcomeStep() {
         iconBadge->setFixedSize(badgePx, badgePx);
         iconBadge->setAlignment(Qt::AlignCenter);
         iconBadge->setPixmap(iconPixmap(item.icon, theme.scaled(20.0), t.accent, devicePixelRatioF()));
-        iconBadge->setStyleSheet(QStringLiteral("QLabel { background: %1; border-radius: %2px; }")
+        iconBadge->setStyleSheet(QStringLiteral("QLabel { background: %1; border: 1.5px solid transparent; border-radius: %2px; }")
                                      .arg(t.accentSoft.name(QColor::HexArgb))
                                      .arg(theme.scaled(11.0)));
+        badges->append(iconBadge);
         row->addWidget(iconBadge, 0, Qt::AlignTop);
 
         auto* col = new QVBoxLayout();
@@ -721,6 +1107,22 @@ void SetupDialog::buildWelcomeStep() {
         col->addWidget(descLbl);
         row->addLayout(col, 1);
         listLayout->addWidget(rowWidget);
+
+        if (!theme.reduceMotion()) {
+            auto* opacity = new QGraphicsOpacityEffect(rowWidget);
+            opacity->setOpacity(0.0);
+            rowWidget->setGraphicsEffect(opacity);
+            const int delayMs = 90 + rowIdx * 95;
+            QTimer::singleShot(delayMs, rowWidget, [opacity] {
+                auto* anim = new QPropertyAnimation(opacity, "opacity", opacity);
+                anim->setDuration(320);
+                anim->setStartValue(0.0);
+                anim->setEndValue(1.0);
+                anim->setEasingCurve(QEasingCurve::OutCubic);
+                anim->start(QAbstractAnimation::DeleteWhenStopped);
+            });
+        }
+        ++rowIdx;
     }
     layout->addWidget(listHost);
     layout->addStretch(1);
