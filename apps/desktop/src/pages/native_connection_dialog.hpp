@@ -80,6 +80,7 @@ public:
     QString task_query_error() const;
     int remote_task_count() const;
 signals:
+    void sessionAuthorityChanged();
     void connectionStateChanged(const QString& summary);
     void receiveLeaseFinished(quint64 generation, const QVector<NativeTaskRecord>& records, bool cancelled);
 protected:

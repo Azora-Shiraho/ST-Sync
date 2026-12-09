@@ -30,46 +30,65 @@ NativeConnectionCoordinator::NativeConnectionCoordinator(QWidget& window, QObjec
     : QObject(parent), m_window(window), m_identityPath(identityPath.isEmpty()
         ? defaultIdentityPath() : std::move(identityPath)) {
     auto* timer = new QTimer(this);
-    // Lease revocation is event-driven via runner/dialog/context signals; keep this timer as a lightweight fallback.
-    timer->setInterval(500);
+    // Recheck external filesystem changes and drained workers between events.
+    timer->setInterval(100);
     connect(timer, &QTimer::timeout, this, &NativeConnectionCoordinator::applyPendingContext);
-    connect(timer, &QTimer::timeout, this, &NativeConnectionCoordinator::refreshWholeLease);
-    connect(timer, &QTimer::timeout, this, [this] {
-        refreshStoppedBootstrap();
-        if (!m_bootstrapApproval.requestId.isEmpty() &&
-            (!m_bootstrapApprovalCurrent || !m_bootstrapApprovalCurrent()))
-            cancelBootstrap(m_bootstrapApproval.jobId);
+    connect(timer, &QTimer::timeout, this, &NativeConnectionCoordinator::refreshLeases);
+    connect(&AppSettings::instance(), &AppSettings::changed, this, [this] {
+        if (m_wholeLease && m_wholeUnfiltered != AppSettings::instance().fullUnfilteredSync())
+            revokeWholeLease();
     });
     timer->start();
 }
-void NativeConnectionCoordinator::setBootstrapStoppedProvider(std::function<bool()> stopped,
-    std::function<QString()> name, std::function<std::filesystem::path()> source) {
-    if (m_stoppedLease) m_stoppedLease->store(false);
-    m_isStopped = std::move(stopped); m_instanceName = std::move(name); m_sourceDir = std::move(source);
+void NativeConnectionCoordinator::refreshLeases() {
+    refreshWholeLease();
+    if (m_stoppedLease && m_stoppedLease->load() && (!m_stoppedCurrent || !m_stoppedCurrent()))
+        cancelBootstrap(m_stoppedJob);
+    if (!m_bootstrapApproval.requestId.isEmpty() &&
+        (!m_bootstrapApprovalCurrent || !m_bootstrapApprovalCurrent()))
+        cancelBootstrap(m_bootstrapApproval.jobId);
     refreshStoppedBootstrap();
 }
+void NativeConnectionCoordinator::setBootstrapStoppedProvider(std::function<bool()> stopped,
+    std::function<QString()> name, std::function<std::filesystem::path()> source) {
+    if (m_stoppedLease) cancelBootstrap(m_stoppedJob);
+    m_isStopped = std::move(stopped); m_instanceName = std::move(name); m_sourceDir = std::move(source);
+    refreshLeases();
+}
 void NativeConnectionCoordinator::refreshStoppedBootstrap() {
-    if (m_stoppedLease && (!m_isStopped || !m_isStopped() || !m_sourceDir ||
-        m_sourceDir() != m_stoppedRoot || m_shuttingDown)) {
-        m_stoppedLease->store(false);
-        if (m_stoppedSession) m_stoppedSession->cancel_stopped_bootstrap(m_stoppedJob);
-    }
     QPointer<NativeSession> session = m_dialog ? m_dialog->authenticatedSession() : nullptr;
-    if (session && session != m_remoteSyncSession) {
+    if (session != m_remoteSyncSession) {
+        if (m_remoteSyncSession) m_remoteSyncSession->set_remote_sync_request_handler({});
         m_remoteSyncSession = session;
-        session->set_remote_sync_request_handler([this](const QString& peerId) {
+        if (session) session->set_remote_sync_request_handler([this](const QString& peerId) {
             handleRemoteSyncRequest(peerId);
         });
     }
-    if (!session || session == m_stoppedSession || !m_isStopped || !m_sourceDir || !m_instanceName) return;
+    if (session == m_stoppedSession) return;
+    if (m_stoppedSession) {
+        m_stoppedSession->set_remote_bootstrap_request_handler({});
+        m_stoppedSession->set_stopped_bootstrap_observer({});
+    }
     m_stoppedSession = session;
+    if (!session) return;
     session->set_remote_bootstrap_request_handler([this, session](const protocol::BootstrapMessage& prepare, QString* error) {
-        if (!session || m_shuttingDown || !m_isStopped || !m_isStopped()) {
+        if (!session || m_shuttingDown || !m_isStopped || !m_isStopped() || !m_sourceDir || !m_instanceName) {
             if (error) *error = QStringLiteral("desktop_not_stopped");
             return false;
         }
         const auto root = m_sourceDir();
         const auto job = QString::fromStdString(prepare.job_id);
+        const QPointer<TavernRunner> runner(m_runner);
+        const auto status = runner ? runner->status() : TavernStatus{};
+        const auto current = [this, session, runner, status, root] {
+            if (!session || !m_dialog || session != m_dialog->authenticatedSession() ||
+                m_shuttingDown || !m_isStopped || !m_isStopped() || !m_sourceDir ||
+                !sameWholeScopePath(QString::fromStdString(path_to_utf8(m_sourceDir())),
+                                    QString::fromStdString(path_to_utf8(root))) ||
+                m_runner != runner) return false;
+            const auto now = runner ? runner->status() : TavernStatus{};
+            return now.generation == status.generation && now.intent_version == status.intent_version;
+        };
         BootstrapApprovalRequest request;
         request.requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         request.jobId = job; request.peerId = session->peer_id();
@@ -77,23 +96,28 @@ void NativeConnectionCoordinator::refreshStoppedBootstrap() {
         request.peerName = friendlyName.isEmpty() ? QStringLiteral("已配对手机") : friendlyName;
         request.instanceName = m_instanceName(); request.sourceDirectory = QString::fromStdString(path_to_utf8(root));
         const bool accepted = requestBootstrapApproval(request,
-            [this, session, root, job] { return session && session->bootstrap_request_pending(job) &&
-                m_isStopped && m_isStopped() && m_sourceDir && m_sourceDir() == root && !m_shuttingDown; },
-            [this, session, prepare, root, job] {
-                if (!session) return;
-                m_stoppedRoot = root; m_stoppedJob = job;
+            [session, current, job] { return current() && session->bootstrap_request_pending(job); },
+            [this, session, prepare, root, job, current] {
+                if (!current()) return;
+                m_stoppedCurrent = current;
+                m_stoppedJob = job;
                 m_stoppedLease = std::make_shared<std::atomic_bool>(true);
                 const auto lease = m_stoppedLease;
                 session->set_stopped_bootstrap_observer([this, job](const QString& phase, bool ok, const QString& detail, int progress) {
+                    if (job != m_stoppedJob) return;
                     const auto message = detail.isEmpty()
                         ? (phase == QStringLiteral("transferring") ? QStringLiteral("正在向手机传输资料")
                            : phase == QStringLiteral("complete") ? QStringLiteral("初始化完成") : detail)
                         : detail;
                     const int resolvedProgress = phase == QStringLiteral("complete") ? 100
                         : (phase == QStringLiteral("capturing") && progress <= 0) ? -1 : progress;
+                    const bool finished = !ok || phase == QStringLiteral("complete");
+                    if (finished) {
+                        m_stoppedLease->store(false);
+                        m_stoppedJob.clear(); m_stoppedLease.reset(); m_stoppedCurrent = {};
+                    }
                     emit bootstrapStateChanged({job, phase, message, resolvedProgress});
-                    if (!ok || phase == QStringLiteral("complete")) {
-                        m_stoppedJob.clear(); m_stoppedLease.reset();
+                    if (finished) {
                         emit bootstrapFinished(job, ok, ok ? QString{} : QStringLiteral("capture_failed"), detail);
                         if (ok && phase == QStringLiteral("complete") && m_stoppedSession &&
                             m_profile.scope.kind != core::ScopeKind::kTavernOnly) {
@@ -122,10 +146,12 @@ void NativeConnectionCoordinator::refreshStoppedBootstrap() {
                 QString detail;
                 if (!session->start_stopped_bootstrap_capture(prepare, QString::fromStdString(path_to_utf8(root)),
                     [lease] { return lease->load(); }, &detail)) {
-                    m_stoppedJob.clear(); m_stoppedLease.reset();
+                    m_stoppedJob.clear(); m_stoppedLease.reset(); m_stoppedCurrent = {};
                     session->cancel_stopped_bootstrap(job);
                     emit bootstrapStateChanged({job, QStringLiteral("failed"), detail, 0});
                     emit bootstrapFinished(job, false, detail, detail);
+                } else {
+                    emit bootstrapStateChanged({job, QStringLiteral("capturing"), QStringLiteral("正在扫描并准备资料"), -1});
                 }
             }, [session, job] { if (session) session->cancel_stopped_bootstrap(job); });
         if (accepted && error) *error = QStringLiteral("waiting_desktop_approval");
@@ -136,7 +162,7 @@ void NativeConnectionCoordinator::refreshStoppedBootstrap() {
 bool NativeConnectionCoordinator::requestBootstrapApproval(const BootstrapApprovalRequest& request,
     std::function<bool()> current, std::function<void()> approved, std::function<void()> cancelled) {
     if (request.requestId.isEmpty() || request.jobId.isEmpty() || !current || !approved ||
-        !cancelled || !m_bootstrapApproval.requestId.isEmpty() || m_shuttingDown ||
+         !cancelled || !m_bootstrapApproval.requestId.isEmpty() || !m_stoppedJob.isEmpty() || m_shuttingDown ||
         (m_wholeLease && m_wholeLease->load()) || m_pairedIncomingPending) return false;
     if (!current()) return false;
     m_bootstrapApproval = request;
@@ -156,11 +182,9 @@ void NativeConnectionCoordinator::approveBootstrap(const QString& requestId) {
         rejectBootstrap(requestId); return;
     }
     auto approved = std::move(m_bootstrapApproved);
-    const auto job = m_bootstrapApproval.jobId;
     m_bootstrapApproval = {};
     m_bootstrapApprovalCurrent = {};
     m_bootstrapCancelled = {};
-    emit bootstrapStateChanged({job, QStringLiteral("capturing"), QStringLiteral("正在扫描并准备资料"), -1});
     if (approved) approved();
 }
 void NativeConnectionCoordinator::rejectBootstrap(const QString& requestId) {
@@ -170,7 +194,13 @@ void NativeConnectionCoordinator::rejectBootstrap(const QString& requestId) {
 void NativeConnectionCoordinator::cancelBootstrap(const QString& jobId) {
     if (!jobId.isEmpty() && jobId == m_stoppedJob) {
         if (m_stoppedLease) m_stoppedLease->store(false);
-        if (m_stoppedSession) m_stoppedSession->cancel_stopped_bootstrap(jobId);
+        const auto job = jobId;
+        if (m_stoppedSession) m_stoppedSession->cancel_stopped_bootstrap(job);
+        if (m_stoppedJob == job) {
+            m_stoppedJob.clear(); m_stoppedLease.reset(); m_stoppedCurrent = {};
+            emit bootstrapStateChanged({job, QStringLiteral("cancelled"), {}, 0});
+            emit bootstrapFinished(job, false, QStringLiteral("cancelled"), QStringLiteral("初始化已取消"));
+        }
         return;
     }
     if (jobId.isEmpty() || jobId != m_bootstrapApproval.jobId) return;
@@ -220,12 +250,12 @@ NativeConnectionDialog* NativeConnectionCoordinator::dialog() {
                 this, &NativeConnectionCoordinator::connectionStateChanged);
         connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
                 this, &NativeConnectionCoordinator::pairedDevicesChanged);
+        connect(m_dialog, &NativeConnectionDialog::sessionAuthorityChanged, this, [this] {
+            refreshLeases();
+            updatePairedSyncView();
+        });
         connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
-                this, &NativeConnectionCoordinator::refreshStoppedBootstrap);
-        connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
-                this, &NativeConnectionCoordinator::updatePairedSyncView);
-        connect(m_dialog, &NativeConnectionDialog::connectionStateChanged,
-                this, &NativeConnectionCoordinator::refreshWholeLease);
+                this, [this] { refreshLeases(); updatePairedSyncView(); });
         connect(m_dialog, &NativeConnectionDialog::receiveLeaseFinished, this,
             [this](quint64 generation, const QVector<NativeTaskRecord>& records, bool cancelled) {
                 if (generation == 0 || generation != m_generation) return;
@@ -335,50 +365,79 @@ void NativeConnectionCoordinator::handleRemoteSyncRequest(const QString& peerId)
 void NativeConnectionCoordinator::updatePairedSyncView() {
     if (!m_pairedSyncPage || verification::is_offline()) return;
     PairedSyncViewState view;
-#if defined(STSYNC_ENABLE_PAIRED_WHOLE)
-    if (auto* session=m_dialog?m_dialog->authenticatedSession():nullptr) {
+    if (auto* session = wholeSyncSession()) {
         if (m_wholeJob && m_wholeSession==session) return;
-        if (session->peer_can(protocol::capability::kPairedWhole)) {
-            view.phase=PairedSyncPhase::kReady; view.canStart=true;
-            m_pairedSyncPage->setPairedSyncView(view); return;
-        }
+        view.phase=PairedSyncPhase::kReady; view.canStart=true;
+        m_pairedSyncPage->setPairedSyncView(view); return;
     }
-#endif
     // Do not offer live sync when either build does not support it.
     if (m_dialog && m_dialog->authenticated()) view.message = QStringLiteral("双向同步尚未就绪");
     m_pairedSyncPage->setPairedSyncView(view);
 }
 
+NativeSession* NativeConnectionCoordinator::wholeSyncSession() const {
+#if defined(STSYNC_ENABLE_PAIRED_WHOLE)
+    auto* session = m_dialog ? m_dialog->authenticatedSession() : nullptr;
+    if (!m_shuttingDown && session && session->peer_can(protocol::capability::kPairedWhole))
+        return session;
+#endif
+    return nullptr;
+}
+
+void NativeConnectionCoordinator::invalidateWholeLease() {
+    if (m_wholeLease) m_wholeLease->store(false);
+    if (m_wholeRunner) m_wholeRelease = true;
+}
+
+void NativeConnectionCoordinator::revokeWholeLease(bool sessionChanged) {
+    const bool wasActive = m_wholeLease && m_wholeLease->load();
+    invalidateWholeLease();
+    if (!wasActive || !m_wholeJob) return;
+    const auto phase = m_wholeJob->phase();
+    if (phase != PairedSyncPhase::kChecking && phase != PairedSyncPhase::kApplying &&
+        phase != PairedSyncPhase::kConflicts) return;
+    if (sessionChanged) m_wholeJob->connectionLost();
+    else m_wholeJob->cancel(QStringLiteral("同步范围已变化"));
+}
+
 void NativeConnectionCoordinator::refreshWholeLease() {
 #if defined(STSYNC_ENABLE_PAIRED_WHOLE)
+    if (m_wholeLease && m_wholeLease->load()) {
+        const bool sessionChanged = !m_wholeSession || m_wholeSession != wholeSyncSession();
+        if (sessionChanged || !m_wholeRunner || m_runner != m_wholeRunner ||
+            !m_wholeRunner->owns_maintenance(m_wholeMaintenance) ||
+            !m_runner->spec() || m_runner->busy() || m_runner->start_pending() || m_runner->stop_pending() ||
+            m_wholeUnfiltered != AppSettings::instance().fullUnfilteredSync()) {
+            revokeWholeLease(sessionChanged);
+        } else {
+            const auto state = m_runner->status();
+            const auto& spec = *m_runner->spec();
+            const auto root = canonicalWholeDataRoot(spec.instance_directory, spec.data_directory);
+            if (state.state != InstanceState::kStopped || state.process_live || state.service_reachable ||
+                state.generation != m_wholeGeneration || state.intent_version != m_wholeIntent ||
+                QString::fromStdString(spec.instance_id) != m_wholeInstance ||
+                !sameWholeScopePath(root, m_wholeRoot)) {
+                revokeWholeLease();
+            }
+        }
+    }
     if (m_wholeRelease && m_wholeRunner && (!m_wholeJob || !m_wholeJob->localWriterBusy())) {
-        if (!m_wholeMaintenance.isEmpty())
-            m_wholeRunner->release_maintenance_owner(m_wholeMaintenance,{});
-        m_wholeMaintenance.clear();m_wholeRunner.clear();m_wholeRelease=false;
-        if(m_wholeLease)m_wholeLease->store(false);
-    }
-    if (!m_wholeLease || !m_wholeLease->load()) return;
-    if (!m_wholeRunner || !m_wholeRunner->owns_maintenance(m_wholeMaintenance) || !m_runner || !m_wholeSession || m_wholeSession->state()!=NativeSession::State::Ready ||
-        !m_runner->spec() || m_runner->busy() || m_runner->start_pending() || m_runner->stop_pending()) {
-        m_wholeLease->store(false);m_wholeRelease=true;
-        if(m_wholeJob&&(!m_wholeSession||m_wholeSession->state()!=NativeSession::State::Ready))
-            m_wholeJob->connectionLost();
-        return;
-    }
-    const auto state=m_runner->status();
-    const auto& spec=*m_runner->spec();
-    const auto currentRoot = canonicalWholeDataRoot(spec.instance_directory, spec.data_directory);
-    if (state.state!=InstanceState::kStopped || state.process_live || state.service_reachable ||
-        state.generation!=m_wholeGeneration || state.intent_version!=m_wholeIntent ||
-        QString::fromStdString(spec.instance_id)!=m_wholeInstance ||
-        !sameWholeScopePath(currentRoot, m_wholeRoot)) {
-        m_wholeLease->store(false);m_wholeRelease=true;
+        invalidateWholeLease();
+        auto runner = m_wholeRunner;
+        auto owner = std::move(m_wholeMaintenance);
+        m_wholeMaintenance.clear();
+        m_wholeRunner.clear();
+        m_wholeRelease = false;
+        if (!owner.isEmpty()) runner->release_maintenance_owner(owner, {});
     }
 #endif
 }
 void NativeConnectionCoordinator::startWhole() {
 #if defined(STSYNC_ENABLE_PAIRED_WHOLE)
-    auto* session=m_dialog?m_dialog->authenticatedSession():nullptr;
+    if (m_wholeStopTimer || (m_wholeJob && (m_wholeJob->localWriterBusy() ||
+        m_wholeJob->phase() == PairedSyncPhase::kChecking || m_wholeJob->phase() == PairedSyncPhase::kApplying ||
+        m_wholeJob->phase() == PairedSyncPhase::kConflicts))) return;
+    auto* session = wholeSyncSession();
     const auto denied=[this](QString message) {
         if(!m_wholeTaskId.isEmpty()) {
             emit pairedSyncTaskUpdated(m_wholeTaskId, QStringLiteral("failed"), message, true, false, false);
@@ -386,7 +445,7 @@ void NativeConnectionCoordinator::startWhole() {
         if(m_pairedSyncPage){PairedSyncViewState v;v.phase=PairedSyncPhase::kBlocked;
             v.message=std::move(message);m_pairedSyncPage->setPairedSyncView(v);}
     };
-    if(!session||!session->peer_can(protocol::capability::kPairedWhole)||m_shuttingDown||
+    if(!session||
        m_generation||!m_runner||!m_runner->spec()||!verification::network_allowed()){
         denied(QStringLiteral("同步连接尚未就绪"));return;
     }
@@ -407,20 +466,28 @@ void NativeConnectionCoordinator::startWhole() {
             m_pairedSyncPage->setPairedSyncView(v);
         }
     };
-    const auto launchAfterStopped=[this,denied,showChecking,stopped](QPointer<NativeSession> same, const auto& expectedSpec) {
-        if(!same||same!=m_dialog->authenticatedSession()||m_shuttingDown||m_generation||!m_runner||!m_runner->spec()) {
+    const QPointer<TavernRunner> expectedRunner(m_runner);
+    const auto spec = *m_runner->spec();
+    const auto expectedRoot = canonicalWholeDataRoot(spec.instance_directory, spec.data_directory);
+    if (expectedRoot.isEmpty()) {
+        denied(QStringLiteral("资料目录无法安全使用")); return;
+    }
+    const auto launchAfterStopped=[this,denied,showChecking,stopped,expectedRunner,expectedRoot,spec](QPointer<NativeSession> same) {
+        if(!same||same!=wholeSyncSession()||m_generation||!expectedRunner||m_runner!=expectedRunner||!m_runner->spec()) {
             denied(QStringLiteral("同步连接已变化，请重试")); return;
         }
         if(!stopped()||!m_runner->can_reconfigure()||
-           m_runner->spec()->instance_id!=expectedSpec.instance_id||
-           m_runner->spec()->data_directory!=expectedSpec.data_directory) {
+           m_runner->spec()->instance_id!=spec.instance_id||
+           !sameWholeScopePath(canonicalWholeDataRoot(m_runner->spec()->instance_directory,
+                                                       m_runner->spec()->data_directory),
+                               expectedRoot)) {
             denied(QStringLiteral("酒馆尚未完全停止，请稍后重试")); return;
         }
         refreshWholeLease();
         if(!m_wholeJob||!m_wholeLease||!m_wholeLease->load()){
             const auto now=m_runner->status();
-            const auto root = canonicalWholeDataRoot(expectedSpec.instance_directory, expectedSpec.data_directory);
-            const auto instance=QString::fromStdString(expectedSpec.instance_id);
+            const auto& root = expectedRoot;
+            const auto instance=QString::fromStdString(spec.instance_id);
             const auto privateRoot=QDir(QFileInfo(m_identityPath).absolutePath()).filePath(QStringLiteral("whole-sync"));
             PairedWholeScopeStore grants(privateRoot);
             QString error;
@@ -440,17 +507,18 @@ void NativeConnectionCoordinator::startWhole() {
             m_wholeLease=std::make_shared<std::atomic_bool>(true);
             m_wholeGeneration=now.generation;m_wholeIntent=now.intent_version;
             m_wholeInstance=instance;m_wholeRoot=root;m_wholeSession=same;
+            m_wholeUnfiltered = AppSettings::instance().fullUnfilteredSync();
             auto flag=m_wholeLease;auto pin=saved->pinnedRoot;
             const auto rooted=path_from_utf8(root.toStdString()).lexically_normal();
             if(!m_wholeJob)m_wholeJob=std::make_unique<PairedWholeJob>();
             if(!m_wholeJob->attach(*same,{saved->mappingId.toStdString(),saved->rootId.toStdString(),
                 root.toStdString(),QDir(privateRoot).filePath(saved->mappingId),
-                AppSettings::instance().fullUnfilteredSync(),
+                m_wholeUnfiltered,
                 [flag,pin,rooted]{return flag->load()&&pin&&pin->matches(rooted);}},[this](const auto& view){
                     if(m_dialog)m_dialog->holdPairedSyncStage(view.phase==PairedSyncPhase::kChecking||
                         view.phase==PairedSyncPhase::kApplying||view.phase==PairedSyncPhase::kConflicts);
                     if(view.phase==PairedSyncPhase::kChecking||view.phase==PairedSyncPhase::kApplying||
-                       view.phase==PairedSyncPhase::kConflicts)m_wholeRelease=false;
+                       view.phase==PairedSyncPhase::kConflicts)m_wholeRelease=!m_wholeLease->load();
                     else if(view.phase==PairedSyncPhase::kCompleted||view.phase==PairedSyncPhase::kBlocked||
                             view.phase==PairedSyncPhase::kRetry)m_wholeRelease=true;
                     if(!m_wholeTaskId.isEmpty()) {
@@ -508,42 +576,32 @@ void NativeConnectionCoordinator::startWhole() {
     };
 
     const QPointer<NativeSession> same(session);
-    const auto spec=*m_runner->spec();
     refreshWholeLease();
-    if(!same||same!=m_dialog->authenticatedSession()) {
+    if(!same||same!=wholeSyncSession()) {
         denied(QStringLiteral("同步连接已变化（ST-E1001）"));
         return;
     }
     ++m_wholeStopGeneration;
-    if (m_wholeStopTimer) {
-        m_wholeStopTimer->stop();
-        m_wholeStopTimer->deleteLater();
-        m_wholeStopTimer.clear();
-    }
     if (m_wholeTaskId.isEmpty() || !m_wholeJob || m_wholeJob->phase() == PairedSyncPhase::kCompleted ||
         m_wholeJob->phase() == PairedSyncPhase::kReady || m_wholeJob->phase() == PairedSyncPhase::kUnavailable) {
         m_wholeTaskId = QStringLiteral("paired-sync:%1").arg(QUuid::createUuid().toString(QUuid::WithoutBraces).left(8));
     }
     if(stopped() && m_runner->can_reconfigure()){
-        launchAfterStopped(same, spec);
+        launchAfterStopped(same);
         return;
-    }
-    showChecking(QStringLiteral("stopping"), QStringLiteral("正在自动停止电脑酒馆…"));
-    if(!m_runner->stop_pending()) {
-        m_runner->request_stop(true, 8000);
     }
     const quint64 stopGen = m_wholeStopGeneration;
     auto* waitTimer = new QTimer(this);
     m_wholeStopTimer = waitTimer;
     waitTimer->setInterval(250);
     auto ticks = std::make_shared<int>(0);
-    connect(waitTimer, &QTimer::timeout, this, [this, waitTimer, stopGen, ticks, same, spec, stopped, denied, launchAfterStopped]() {
+    connect(waitTimer, &QTimer::timeout, this, [this, waitTimer, stopGen, ticks, same, stopped, denied, launchAfterStopped]() {
         if (stopGen != m_wholeStopGeneration) {
             waitTimer->stop(); waitTimer->deleteLater();
             return;
         }
         ++(*ticks);
-        if(!same || same != (m_dialog ? m_dialog->authenticatedSession() : nullptr) || m_shuttingDown) {
+        if(!same || same != wholeSyncSession()) {
             waitTimer->stop(); waitTimer->deleteLater();
             if (m_wholeStopTimer == waitTimer) m_wholeStopTimer.clear();
             denied(QStringLiteral("同步连接已断开（ST-E1001）"));
@@ -552,7 +610,7 @@ void NativeConnectionCoordinator::startWhole() {
         if(stopped() && m_runner && m_runner->can_reconfigure()) {
             waitTimer->stop(); waitTimer->deleteLater();
             if (m_wholeStopTimer == waitTimer) m_wholeStopTimer.clear();
-            launchAfterStopped(same, spec);
+            launchAfterStopped(same);
             return;
         }
         if(*ticks >= 120) {
@@ -562,6 +620,10 @@ void NativeConnectionCoordinator::startWhole() {
         }
     });
     waitTimer->start();
+    showChecking(QStringLiteral("stopping"), QStringLiteral("正在自动停止电脑酒馆…"));
+    if (m_wholeStopTimer == waitTimer && expectedRunner && !expectedRunner->stop_pending()) {
+        expectedRunner->request_stop(true, 8000);
+    }
 #endif
 }
 
@@ -681,22 +743,27 @@ void NativeConnectionCoordinator::setTaskController(TaskController* tasks) {
     if(m_dialog)m_dialog->setTaskController(tasks);
 }
 void NativeConnectionCoordinator::setDeploymentContext(const Profile& profile, TavernRunner* runner) {
-    if(m_wholeLease)m_wholeLease->store(false);
-    if(m_wholeRunner)m_wholeRelease=true;
+    if (m_wholeStopTimer) cancelWhole();
+    revokeWholeLease();
+    if (m_stoppedLease) cancelBootstrap(m_stoppedJob);
+    if (!m_bootstrapApproval.requestId.isEmpty()) cancelBootstrap(m_bootstrapApproval.jobId);
     if(m_dialog)m_dialog->invalidateCaptureAuthorization();
     if (m_runner && m_runner != runner) {
         disconnect(m_runner, &TavernRunner::state_changed, this, nullptr);
         disconnect(m_runner, &TavernRunner::operation_finished, this, nullptr);
+        disconnect(m_runner, &TavernRunner::maintenance_changed, this, nullptr);
     }
     const bool runnerChanged = (m_runner != runner);
     m_profile = profile; m_runner = runner; m_contextPending = true;
     if (runnerChanged && m_runner) {
         connect(m_runner, &TavernRunner::state_changed, this,
-                &NativeConnectionCoordinator::refreshWholeLease);
+                &NativeConnectionCoordinator::refreshLeases);
         connect(m_runner, &TavernRunner::operation_finished, this,
-                &NativeConnectionCoordinator::refreshWholeLease);
+                &NativeConnectionCoordinator::refreshLeases);
+        connect(m_runner, &TavernRunner::maintenance_changed, this,
+                &NativeConnectionCoordinator::refreshLeases);
     }
-    refreshWholeLease();
+    refreshLeases();
     applyPendingContext();
 }
 void NativeConnectionCoordinator::applyPendingContext() {
@@ -774,10 +841,12 @@ void NativeConnectionCoordinator::cancelSetupReceive(QObject* owner, quint64 gen
     if (m_dialog) m_dialog->finishReceiveLease(generation, true);
 }
 void NativeConnectionCoordinator::beginApplicationExit() {
-    if(m_wholeLease)m_wholeLease->store(false);
+    m_shuttingDown = true;
+    if (m_wholeStopTimer) cancelWhole();
+    invalidateWholeLease();
+    refreshLeases();
     if(m_wholeJob)m_wholeJob->detach();
     cancelPairedIncoming();
-    m_shuttingDown = true;
     if (m_dialog) m_dialog->beginApplicationExit();
 }
 void NativeConnectionCoordinator::resumeAfterCancelledExit() {

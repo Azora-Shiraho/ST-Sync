@@ -6,8 +6,18 @@ import android.content.ComponentName
 import android.content.ServiceConnection
 import android.net.Uri
 import android.os.IBinder
+import android.os.SystemClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.channels.OverlappingFileLockException
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.FileAlreadyExistsException
@@ -17,7 +27,6 @@ import java.util.zip.ZipInputStream
 
 object EmbeddedHost {
     const val ACTION_TOOL = "stsync.android.action.RUN_TOOL"
-    const val ACTION_CANCEL_TOOL = "stsync.android.action.CANCEL_TOOL"
 
     fun hasBundledTavern(context: Context): Boolean =
         context.assets.list("")?.contains("embedded-tavern.zip") == true
@@ -226,51 +235,158 @@ object EmbeddedHost {
         error("资料已写入，酒馆仍在启动；可在设置中再次打开酒馆")
     }
 
-    fun runTool(context: Context, taskId: String, working: File, script: File): Int {
-        require(working.isDirectory && script.isFile)
-        val resultFile = File(context.filesDir, "setup/tool-results/$taskId.json").apply {
-            parentFile?.mkdirs(); delete()
-        }
-        context.startForegroundService(Intent(context, EmbeddedHostService::class.java)
-            .setAction(ACTION_TOOL).putExtra("task", taskId)
-            .putExtra("working", working.absolutePath).putExtra("script", script.absolutePath))
-        val startedAt = android.os.SystemClock.elapsedRealtime()
-        repeat(14_400) {
-            val task = SetupTaskStore(context).get(taskId)
-            if (task?.cancelRequested == true || Thread.currentThread().isInterrupted) {
-                cancelTool(context)
-                waitForToolExit(context, 5_000L)
-                throw kotlinx.coroutines.CancellationException("依赖准备已取消")
+    suspend fun runTool(context: Context, taskId: String, working: File, script: File): Int {
+        check(toolMutex.tryLock()) { "上一次依赖工具仍在运行或退出，暂不能重试" }
+        try {
+            currentCoroutineContext().ensureActive()
+            activeTool?.let { previous ->
+                if (!settleTool(context, previous, requestCancel = true)) throw ToolExitUnconfirmed()
+                clearTool(previous)
             }
-            if (resultFile.isFile) {
-                val result = org.json.JSONObject(resultFile.readText())
-                require(result.optString("failure").isEmpty()) {
-                    result.optString("failure", "依赖准备工具未能启动")
-                }
-                return result.optInt("exitCode", -1)
-            }
-            if (android.os.SystemClock.elapsedRealtime() - startedAt > 15_000) {
-                val manager = context.getSystemService(android.app.ActivityManager::class.java)
-                val alive = manager.runningAppProcesses.orEmpty().any {
-                    it.processName == "${context.packageName}:tavern"
-                }
-                if (!alive) error("依赖准备工具进程已退出，未生成完成回执")
-            }
+            require(working.isDirectory && script.isFile)
+            check(tavernProcess(context) == null) { "酒馆进程仍在运行或退出，请稍后重试" }
+            val tasks = SetupTaskStore(context)
+            if (tasks.get(taskId)?.cancelRequested == true) throw CancellationException("依赖准备已取消")
+            val attempt = ToolAttempt(context, java.util.UUID.randomUUID().toString(), taskId)
+            attempt.admission.parentFile?.mkdirs()
+            check(attempt.admission.createNewFile())
+            activeTool = attempt
+            var resultReceived = false
             try {
-                Thread.sleep(250)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                cancelTool(context)
-                waitForToolExit(context, 5_000L)
-                throw kotlinx.coroutines.CancellationException("依赖准备已取消")
+                context.startForegroundService(Intent(context, EmbeddedHostService::class.java)
+                    .setAction(ACTION_TOOL).putExtra("toolAttempt", attempt.token)
+                    .putExtra("working", working.absolutePath).putExtra("script", script.absolutePath))
+                val startedAt = SystemClock.elapsedRealtime()
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    if (attempt.cancelled || tasks.get(taskId)?.cancelRequested == true) {
+                        throw CancellationException("依赖准备已取消")
+                    }
+                    if (attempt.result.isFile) {
+                        val result = org.json.JSONObject(attempt.result.readText())
+                        resultReceived = true
+                        require(result.optString("failure").isEmpty()) { result.getString("failure") }
+                        return result.optInt("exitCode", -1)
+                    }
+                    val elapsed = SystemClock.elapsedRealtime() - startedAt
+                    if (elapsed >= 3_600_000L) error("依赖准备超时")
+                    if (elapsed >= 15_000L && (attempt.admission.exists() || toolExited(attempt))) {
+                        if (attempt.result.isFile) continue
+                        error("依赖准备工具未生成完成回执")
+                    }
+                    delay(250L)
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    if (!settleTool(context, attempt, requestCancel = !resultReceived)) throw ToolExitUnconfirmed()
+                    clearTool(attempt)
+                }
             }
+        } finally {
+            toolMutex.unlock()
         }
-        cancelTool(context)
-        waitForToolExit(context, 5_000L)
-        error("依赖准备超时，已停止相关任务")
     }
 
-    private fun sendControlMessage(context: Context, what: Int, timeoutMs: Long = 3_000L): Boolean {
+    private val toolMutex = Mutex()
+    @Volatile private var activeTool: ToolAttempt? = null
+    internal class ToolExitUnconfirmed(cause: Throwable? = null) :
+        IllegalStateException("无法确认依赖工具已退出，请稍后重试；现有文件已保留", cause)
+    internal const val TOOL_STOP_GRACE_MS = 3_000L
+    internal const val CANCEL_TOOL = 2
+
+    internal class ToolAttempt(context: Context, val token: String, val taskId: String? = null) {
+        private val directory = File(context.filesDir, "setup/tool-results")
+        val admission = File(directory, "$token.launch")
+        val started = File(directory, "$token.started")
+        val result = File(directory, "$token.json")
+        @Volatile var cancelled = false
+
+        fun openExitLock(): RandomAccessFile = openToolExitLock(directory)
+
+        fun publish(file: File, content: String) {
+            val pending = File(directory, "${file.name}.tmp")
+            pending.writeText(content)
+            check(pending.renameTo(file)) { "无法保存依赖工具回执" }
+        }
+    }
+
+    private fun openToolExitLock(directory: File): RandomAccessFile {
+        directory.mkdirs()
+        return RandomAccessFile(File(directory, "process.lock"), "rw")
+    }
+
+    internal fun requireToolExited(context: Context) {
+        if (!toolMutex.tryLock()) throw ToolExitUnconfirmed()
+        try {
+            // Withdraw any queued starts left behind by a previous app process.
+            val lock = ToolAttempt(context, "").openExitLock()
+            lock.use { file ->
+                val claim = file.channel.tryLock() ?: throw ToolExitUnconfirmed()
+                claim.use {
+                    val directory = File(context.filesDir, "setup/tool-results")
+                    val tickets = directory.listFiles { item -> item.extension == "launch" }
+                        ?: throw ToolExitUnconfirmed()
+                    tickets.forEach {
+                        if (!it.delete() && it.exists()) throw ToolExitUnconfirmed()
+                    }
+                    activeTool?.let(::clearTool)
+                }
+            }
+        } catch (error: java.io.IOException) {
+            throw ToolExitUnconfirmed(error)
+        } catch (error: OverlappingFileLockException) {
+            throw ToolExitUnconfirmed(error)
+        } finally {
+            toolMutex.unlock()
+        }
+    }
+
+    private fun toolExited(attempt: ToolAttempt): Boolean = try {
+        attempt.openExitLock().use { file -> file.channel.tryLock()?.use { true } ?: false }
+    } catch (_: OverlappingFileLockException) {
+        false
+    } catch (_: java.io.IOException) {
+        false
+    }
+
+    private fun tavernProcess(context: Context) =
+        context.getSystemService(android.app.ActivityManager::class.java).runningAppProcesses.orEmpty().firstOrNull {
+            it.uid == android.os.Process.myUid() && it.processName == "${context.packageName}:tavern"
+        }
+
+    private suspend fun settleTool(context: Context, attempt: ToolAttempt, requestCancel: Boolean): Boolean {
+        val withdrawn = attempt.admission.delete() || !attempt.admission.exists()
+        if (requestCancel || !withdrawn) sendControlMessage(context, CANCEL_TOOL, attempt.token)
+        if (!withdrawn && attempt.admission.exists()) return false
+        if (waitForToolExit(attempt, TOOL_STOP_GRACE_MS + 1_000L)) return true
+        val identity = runCatching { attempt.started.readText().split(':', limit = 2) }.getOrNull().orEmpty()
+        val pid = identity.firstOrNull()?.toIntOrNull()
+        val ticks = identity.getOrNull(1).orEmpty()
+        if (pid != null && tavernProcess(context)?.pid == pid &&
+            ticks.isNotEmpty() && processTicks(pid.toLong()) == ticks) {
+            android.os.Process.killProcess(pid)
+        } else {
+            sendControlMessage(context, CANCEL_TOOL, attempt.token)
+        }
+        return waitForToolExit(attempt, 5_000L)
+    }
+
+    private suspend fun waitForToolExit(attempt: ToolAttempt, timeoutMs: Long): Boolean {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        do {
+            if (toolExited(attempt)) return true
+            delay(100L)
+        } while (SystemClock.elapsedRealtime() < deadline)
+        return false
+    }
+
+    private fun clearTool(attempt: ToolAttempt) {
+        activeTool = null
+        attempt.started.delete()
+        attempt.result.delete()
+    }
+
+    private fun sendControlMessage(context: Context, what: Int, toolAttempt: String? = null): Boolean {
         val appContext = context.applicationContext
         val unbound = java.util.concurrent.atomic.AtomicBoolean(false)
         val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -284,7 +400,9 @@ object EmbeddedHost {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                 mainHandler.removeCallbacks(timeout)
                 try {
-                    android.os.Messenger(binder).send(android.os.Message.obtain(null, what))
+                    val message = android.os.Message.obtain(null, what)
+                    if (toolAttempt != null) message.data.putString("toolAttempt", toolAttempt)
+                    android.os.Messenger(binder).send(message)
                 } catch (_: Exception) {
                 } finally {
                     if (unbound.compareAndSet(false, true)) {
@@ -320,32 +438,16 @@ object EmbeddedHost {
             }
             return false
         }
-        mainHandler.postDelayed(timeout, timeoutMs)
+        mainHandler.postDelayed(timeout, 3_000L)
         return true
     }
 
     fun cancelTool(context: Context) {
-        val manager = context.getSystemService(android.app.ActivityManager::class.java)
-        val alive = manager?.runningAppProcesses.orEmpty().any {
-            it.uid == android.os.Process.myUid() && it.processName == "${context.packageName}:tavern"
-        }
-        if (!alive) return
-        if (!sendControlMessage(context, 2)) {
-            AppLogStore.record(context, "EmbeddedHost", AppLogLevel.WARNING, "cancelTool 绑定取消服务失败")
-        }
-    }
-
-    private fun waitForToolExit(context: Context, timeoutMs: Long) {
-        val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMs
-        while (android.os.SystemClock.elapsedRealtime() < deadline) {
-            val manager = context.getSystemService(android.app.ActivityManager::class.java)
-            val alive = manager.runningAppProcesses.orEmpty().any {
-                it.processName == "${context.packageName}:tavern"
-            }
-            if (!alive) return
-            try { Thread.sleep(150) } catch (_: InterruptedException) { break }
-        }
-        AppLogStore.record(context, "EmbeddedHost", AppLogLevel.WARNING, "等待依赖工具进程退出超时（${timeoutMs}ms）")
+        val attempt = activeTool ?: return
+        val taskId = attempt.taskId ?: return
+        if (SetupTaskStore(context).get(taskId)?.cancelRequested != true) return
+        attempt.cancelled = true
+        sendControlMessage(context, CANCEL_TOOL, attempt.token)
     }
 
     private fun writeBaseline(context: Context, source: File, commit: String) {
@@ -372,6 +474,7 @@ object EmbeddedHost {
         CandidateRuntimeAssets.verifyRuntime(context)
         requireNoPendingSourceSwitch(File(context.filesDir, "embedded"))
         if (snapshot(context).httpReady) return
+        requireToolExited(context)
         RuntimeLease.exclusive(context) {
             requireNoPendingSourceSwitch(File(context.filesDir, "embedded"))
             ensureInitialUserSettings(context)

@@ -92,10 +92,13 @@ QString canonicalWholeDataRoot(const std::filesystem::path& instanceDirectory,
 }
 
 bool sameWholeScopePath(const QString& a, const QString& b) {
+    if (a.isEmpty() || b.isEmpty()) return false;
+    const auto resolvedA = QDir::cleanPath(QDir::fromNativeSeparators(a));
+    const auto resolvedB = QDir::cleanPath(QDir::fromNativeSeparators(b));
 #ifdef _WIN32
-    return QDir::cleanPath(a).compare(QDir::cleanPath(b), Qt::CaseInsensitive) == 0;
+    return resolvedA.compare(resolvedB, Qt::CaseInsensitive) == 0;
 #else
-    return QDir::cleanPath(a) == QDir::cleanPath(b);
+    return resolvedA == resolvedB;
 #endif
 }
 
@@ -133,14 +136,8 @@ std::optional<PairedWholeScopeStore::Scope> PairedWholeScopeStore::resolve(
         return std::nullopt;
     }
     const auto permit = m_grants->authorize(key,error);
-#ifdef _WIN32
-    const bool sameRoot = permit &&
-        QDir::cleanPath(permit->mapping().root_path).compare(QDir::cleanPath(explicitDataRoot), Qt::CaseInsensitive) == 0;
-#else
-    const bool sameRoot = permit &&
-        QDir::cleanPath(permit->mapping().root_path) == QDir::cleanPath(explicitDataRoot);
-#endif
-    if (!permit || permit->mapping().grant_token.isEmpty() || !sameRoot)
+    if (!permit || permit->mapping().grant_token.isEmpty() ||
+        !sameWholeScopePath(permit->mapping().root_path, explicitDataRoot))
         return std::nullopt;
     auto pinned = checked_tavern_root(explicitDataRoot);
     if (!pinned) {

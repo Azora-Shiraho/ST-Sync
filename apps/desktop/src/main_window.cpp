@@ -220,7 +220,12 @@ MainWindow::MainWindow(QWidget* parent, const QString& profile_file) : QMainWind
     m_connections = new NativeConnectionCoordinator(*this, this);
     m_connections->setTaskController(m_taskController);
     m_connections->setBootstrapStoppedProvider(
-        [this]() { return m_runner != nullptr && !m_runner->status().process_live; },
+        [this]() {
+            const auto status = m_runner->status();
+            return m_runner->spec() && !m_runner->lifecycle_busy() && !m_runner->start_pending() &&
+                !m_runner->stop_pending() && !m_runner->maintenance() &&
+                status.state == InstanceState::kStopped && !status.process_live && !status.service_reachable;
+        },
         [this]() {
             const auto* active = m_profile.active_instance();
             return active != nullptr ? QString::fromStdString(active->display_name) : QString();

@@ -18,7 +18,6 @@ class TavernOperationModel : ViewModel() {
     var activeTaskId by mutableStateOf("")
     var recoveryChecked by mutableStateOf(false)
     var recoveryChecking by mutableStateOf(false)
-    internal var recoveryGeneration = 0L
     var recoveryError by mutableStateOf("")
     internal var safSelection by mutableStateOf(SetupSafSelection())
     internal var safScanJob: Job? = null

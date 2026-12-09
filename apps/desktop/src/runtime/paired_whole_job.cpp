@@ -585,10 +585,10 @@ bool PairedWholeJob::retry() {
     }))return true;
     retryable(QStringLiteral("同步范围不可用"));return false;
 }
-void PairedWholeJob::cancel() {
+void PairedWholeJob::cancel(QString reason) {
     if(stop_)stop_->store(true);
     transfer_.cancel();scanner_.cancel();
-    retryable(QStringLiteral("操作已取消（ST-E2003）"));
+    retryable(reason.isEmpty() ? QStringLiteral("操作已取消（ST-E2003）") : std::move(reason));
 }
 void PairedWholeJob::connectionLost() {
     if(job_.empty())return;

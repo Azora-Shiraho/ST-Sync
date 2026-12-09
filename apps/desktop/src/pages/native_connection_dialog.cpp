@@ -1101,6 +1101,7 @@ bool NativeConnectionDialog::beginReceiveLease(quint64 generation, const QString
     hide();
     setWindowModality(Qt::ApplicationModal);
     m_closeButton->setText(QStringLiteral("返回首次设置"));
+    emit sessionAuthorityChanged();
     refresh();
     return true;
 }
@@ -1160,6 +1161,7 @@ void NativeConnectionDialog::completeReceiveLeaseIfDrained() {
     m_receiveLeaseFinishing = m_receiveLeaseCancelled = false;
     m_closeButton->setText(QStringLiteral("关闭"));
     m_closeButton->setEnabled(true);
+    emit sessionAuthorityChanged();
     QTimer::singleShot(0, this, [this, generation, records, cancelled] {
         emit receiveLeaseFinished(generation, records, cancelled);
     });
@@ -1379,6 +1381,7 @@ void NativeConnectionDialog::begin_connection() {
     m_session = nullptr; m_socket.reset();
     m_socket = std::make_unique<QSslSocket>();
     m_session = new NativeSession(*m_socket, m_path, m_pin->text().trimmed().toLower(), true, m_socket.get());
+    connect(m_socket.get(), &QSslSocket::disconnected, this, &NativeConnectionDialog::sessionAuthorityChanged);
     // Attach before the TLS handshake so the hello advertises the serve side
     // (task.query) from the first message; grants later publish a capability
     // report.
@@ -1386,12 +1389,14 @@ void NativeConnectionDialog::begin_connection() {
     m_session->attach_task_store(m_tasks.get());
     m_session->set_remote_bootstrap_request_handler([this](const stsync::protocol::BootstrapMessage& request, QString* error){ return authorizeRemoteBootstrap(request,error); });
     m_session->set_event_handler([this](const QString& text) {
+        emit sessionAuthorityChanged();
         m_share_event = text;
         if (text.contains(QStringLiteral("文件完成"))) {
             m_share_completed = true;
         }
         refresh();
     });
+    emit sessionAuthorityChanged();
     m_report.clear(); m_last_ping = 0; m_confirmed = false; m_saved = false;
     m_list_loaded = false; m_file_list->clear();
     m_receive_queue.clear();
@@ -1470,6 +1475,7 @@ void NativeConnectionDialog::disconnect_node() {
     } else {
         m_session = nullptr; m_socket.reset();
         m_report = QStringLiteral("已取消连接。此设备仍保留在列表中，可随时重新连接。");
+        emit sessionAuthorityChanged();
     }
     refresh();
 }

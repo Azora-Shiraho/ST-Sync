@@ -27,7 +27,7 @@ public:
     bool attach(NativeSession&,Scope,View);
     bool start();
     void choose(const QString&,const QHash<QString,bool>&);
-    void cancel();
+    void cancel(QString reason = {});
     bool retry();
     void detach();
     void connectionLost();

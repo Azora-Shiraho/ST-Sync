@@ -103,6 +103,7 @@ signals:
 
 private:
     void applyPendingContext();
+    void refreshLeases();
     void refreshStoppedBootstrap();
     std::function<bool()> m_isStopped;
     std::function<QString()> m_instanceName;
@@ -111,13 +112,16 @@ private:
     QPointer<NativeSession> m_remoteSyncSession;
     QString m_stoppedJob;
     std::shared_ptr<std::atomic_bool> m_stoppedLease;
-    std::filesystem::path m_stoppedRoot;
+    std::function<bool()> m_stoppedCurrent;
     BootstrapApprovalRequest m_bootstrapApproval;
     std::function<bool()> m_bootstrapApprovalCurrent;
     std::function<void()> m_bootstrapApproved;
     std::function<void()> m_bootstrapCancelled;
     void updatePairedSyncView();
     void handleRemoteSyncRequest(const QString& peerId);
+    NativeSession* wholeSyncSession() const;
+    void invalidateWholeLease();
+    void revokeWholeLease(bool sessionChanged = false);
     void refreshWholeLease();
     void startWhole();
     void cancelWhole();
@@ -132,6 +136,7 @@ private:
     QString m_wholeRoot, m_wholeInstance, m_wholeMaintenance, m_wholeTaskId;
     QPointer<TavernRunner> m_wholeRunner;
     bool m_wholeRelease = false;
+    bool m_wholeUnfiltered = false;
     QString m_identityPath;
     QPointer<NativeConnectionDialog> m_dialog;
     QPointer<SyncPage> m_pairedSyncPage;

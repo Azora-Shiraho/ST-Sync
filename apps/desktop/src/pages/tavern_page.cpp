@@ -625,11 +625,7 @@ TavernPage::TavernPage(QWidget* parent) : Page(parent) {
     m_statusPoll->setInterval(1000);
     m_statusPoll->setSingleShot(true);
     connect(m_statusPoll, &QTimer::timeout, this, [this] {
-        if (m_runner != nullptr) {
-            if (m_runner->busy() || m_runner->maintenance()) {
-                m_statusPoll->start();
-                return;
-            }
+        if (m_runner != nullptr && !m_runner->busy() && !m_runner->maintenance()) {
             const auto status = m_runner->status();
             // A stopped instance has no service to poll. Page activation and
             // each start still perform fresh probes, including port ownership.
@@ -790,6 +786,11 @@ void TavernPage::setRunner(TavernRunner* runner) {
                 [this](const TavernStatus& status) { applyStatus(status); });
         connect(m_runner, &TavernRunner::attention_required, this,
                 [this](const QString& detail) { showError(detail); });
+        connect(m_runner, &TavernRunner::maintenance_changed, this, [this](bool active) {
+            applyStatus(m_runner->status());
+            if (active) m_statusPoll->stop();
+            else if (isVisible()) m_statusPoll->start();
+        });
         connect(m_runner, &TavernRunner::operation_finished, this,
                 [this](const QString&, const QString&) {
                     // Leave an idle interval after a slow probe so lifecycle

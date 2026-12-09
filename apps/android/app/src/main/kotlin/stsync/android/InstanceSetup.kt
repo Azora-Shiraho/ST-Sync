@@ -309,6 +309,12 @@ class AndroidSetupManager(private val context: Context) {
     private suspend fun runExclusive(id: String) = withContext(Dispatchers.IO) {
         val task = requireNotNull(store.get(id)) { "任务记录已失效" }
         if (task.state == "succeeded") return@withContext
+        try {
+            EmbeddedHost.requireToolExited(context)
+        } catch (error: EmbeddedHost.ToolExitUnconfirmed) {
+            update(id, "failed", task.stage, requireNotNull(error.message))
+            throw error
+        }
         AppLogStore.begin(context, "setup:$id")
         AppLogStore.record(context, "setup:$id", AppLogLevel.INFO, "开始任务：source=${task.source} operation=${task.operation}")
         if (task.source == "folder") {
@@ -490,6 +496,11 @@ class AndroidSetupManager(private val context: Context) {
                 }
             }
             runtime.operation("tavern.install", "succeeded", id, "首次设置已完成")
+        } catch (error: EmbeddedHost.ToolExitUnconfirmed) {
+            val detail = requireNotNull(error.message)
+            update(id, "failed", "dependencies", detail)
+            runtime.operation("tavern.install", "failed", id, detail)
+            throw error
         } catch (error: CancellationException) {
             val recovered = runCatching { recoverPendingSwitches() }
                 .onFailure { err ->

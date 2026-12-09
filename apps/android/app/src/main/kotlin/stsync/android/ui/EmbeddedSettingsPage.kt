@@ -2,6 +2,7 @@ package stsync.android.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,9 +37,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import stsync.android.AndroidSetupManager
 import stsync.android.AppPreferences
 import stsync.android.ArchiveInspection
@@ -46,10 +48,14 @@ import stsync.android.ArchivePackageManager
 import stsync.android.EmbeddedHost
 import stsync.android.NativeInbox
 import stsync.android.NativeNode
-import stsync.android.RuntimeInstance
-import stsync.android.RuntimeTask
 import stsync.android.SetupTask
 import stsync.android.setupSafStagingRequiresReimport
+
+private data class EmbeddedSettingsSnapshot(
+    val observation: EmbeddedSetupObservation,
+    val setupTasks: List<SetupTask>,
+    val sourceSwitchRecoveryNeeded: Boolean,
+)
 
 @Composable
 fun EmbeddedSettingsPage(
@@ -88,8 +94,20 @@ fun EmbeddedSettingsPage(
     }
     SideEffect { onWizardVisibilityChanged(initialPage == "home" && pageStack.size > 1) }
     DisposableEffect(Unit) { onDispose { onWizardVisibilityChanged(false) } }
-    var status by remember { mutableStateOf("正在检查") }
-    var instance by remember { mutableStateOf<RuntimeInstance?>(null) }
+    var snapshot by remember { mutableStateOf<EmbeddedSettingsSnapshot?>(null) }
+    val observation = snapshot?.observation
+    val instance = observation?.instance
+    val runtimeTasks = observation?.runtimeTasks.orEmpty()
+    val sourceReadPermissionValid = observation?.sourceReadPermission
+    val setupTasks = snapshot?.setupTasks.orEmpty()
+    val sourceSwitchRecoveryNeeded = snapshot?.sourceSwitchRecoveryNeeded == true
+    val observationRequests = remember { Channel<Unit>(Channel.CONFLATED) }
+    var observationRevision by remember { mutableStateOf(0L) }
+    var recoveryRequested by remember { mutableStateOf(false) }
+    fun requestObservation() {
+        observationRevision++
+        observationRequests.trySend(Unit)
+    }
     var setupFlow by rememberSaveable(initialSetupTaskId, stateSaver = FirstSetupState.Saver) {
         mutableStateOf(
             if (initialSetupTaskId.isNotEmpty()) {
@@ -126,12 +144,7 @@ fun EmbeddedSettingsPage(
                     stage = "complete",
                     detail = "酒馆已准备就绪，点击完成即可开始使用",
                 )
-                try {
-                    instance = withContext(Dispatchers.IO) { access.readInstance() }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                }
+                requestObservation()
             } catch (error: CancellationException) {
                 bundledProgress = FirstSetupProgress(
                     state = "cancelled",
@@ -185,11 +198,7 @@ fun EmbeddedSettingsPage(
             guideHost?.show(guideKey, replacing = instance?.managed == true)
         }
     }
-    var runtimeTasks by remember { mutableStateOf(emptyList<RuntimeTask>()) }
-    var setupTasks by remember { mutableStateOf(emptyList<SetupTask>()) }
-    var sourceSwitchRecoveryNeeded by remember { mutableStateOf(false) }
     var setupHistoryLoaded by remember { mutableStateOf(false) }
-    var sourceReadPermissionValid by remember { mutableStateOf<Boolean?>(null) }
     var observationError by remember { mutableStateOf("") }
     var githubMirror by remember { mutableStateOf(preferences.githubMirror) }
     var npmRegistry by remember { mutableStateOf(preferences.npmRegistry) }
@@ -201,31 +210,26 @@ fun EmbeddedSettingsPage(
         pushPage("network")
     }
 
-    suspend fun refreshSetupHistory() {
-        if (operations.recoveryChecking) return
-        val generation = operations.recoveryGeneration
+    fun cancelTask(task: SetupTask) {
         try {
-            val latest = withContext(Dispatchers.IO) { access.readHistory() }
-            if (generation != operations.recoveryGeneration || operations.recoveryChecking) return
-            setupTasks = latest.first
-            sourceSwitchRecoveryNeeded = latest.second
-            setupHistoryLoaded = true
-        } catch (error: CancellationException) {
-            throw error
+            manager.cancel(task.id)
+            EmbeddedHost.cancelTool(context)
         } catch (error: Exception) {
-            if (generation != operations.recoveryGeneration || operations.recoveryChecking) return
-            setupHistoryLoaded = false
-            sourceSwitchRecoveryNeeded = true
-            operations.notice = error.message ?: "无法读取安装记录，请重试。"
+            operations.notice = error.message ?: "取消请求未确认，请检查安装记录。"
+        } finally {
+            requestObservation()
         }
     }
 
     fun launchTask(task: SetupTask) {
         if (operations.busy || !operations.recoveryChecked) return
-        setupTasks = listOf(task) + setupTasks.filterNot { it.id == task.id }
+        snapshot = snapshot?.let {
+            it.copy(setupTasks = listOf(task) + it.setupTasks.filterNot { item -> item.id == task.id })
+        }
         operations.activeTaskId = task.id
         operations.busy = true
         operations.notice = ""
+        requestObservation()
         scope.launch {
             try {
                 manager.run(task.id)
@@ -238,16 +242,7 @@ fun EmbeddedSettingsPage(
             } finally {
                 operations.busy = false
                 operations.activeTaskId = ""
-                refreshSetupHistory()
-                try {
-                    instance = withContext(Dispatchers.IO) { access.readInstance() }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    setupHistoryLoaded = false
-                    observationError = error.message?.takeIf { it.isNotBlank() }
-                        ?: "任务已结束，但本机实例暂不可读取；原文件和任务记录保留。"
-                }
+                requestObservation()
             }
         }
     }
@@ -355,49 +350,21 @@ fun EmbeddedSettingsPage(
     }
 
     fun retryStartupRecovery() {
-        // Claim the same operation gate synchronously; a second tap or other page
-        // must not create live work while old active records are being recovered.
         if (operations.busy || operations.recoveryChecking) return
-        operations.busy = true
-        operations.recoveryGeneration++
-        operations.recoveryChecking = true
-        operations.recoveryError = ""
-        operations.recoveryChecked = false
-        setupHistoryLoaded = false
-        scope.launch {
-            try {
-                val recovered = withContext(Dispatchers.IO) {
-                    access.recoverInterrupted()
-                    access.observe() to access.readHistory()
-                }
-                instance = recovered.first.instance
-                runtimeTasks = recovered.first.runtimeTasks
-                sourceReadPermissionValid = recovered.first.sourceReadPermission
-                setupTasks = recovered.second.first
-                sourceSwitchRecoveryNeeded = recovered.second.second
-                setupHistoryLoaded = true
-                operations.recoveryChecked = true
-            } catch (error: CancellationException) {
-                operations.recoveryError = "安装记录核对已中断，请重试。"
-                throw error
-            } catch (error: Exception) {
-                operations.recoveryError = error.message?.takeIf { it.isNotBlank() } ?: "无法读取安装记录。"
-            } finally {
-                operations.recoveryGeneration++
-                operations.recoveryChecking = false
-                operations.busy = false
-            }
-        }
+        recoveryRequested = true
+        requestObservation()
     }
 
     var pendingTransition by remember { mutableStateOf<String?>(null) }
     var pendingTransitionSince by remember { mutableStateOf(0L) }
-    LaunchedEffect(operations.busy) {
-        // Initial work waits for an idle operation gate. Failure is retried only
-        // through the visible action, never by the ordinary observation poll.
-        if (!operations.busy && !operations.recoveryChecked && operations.recoveryError.isBlank()) {
-            retryStartupRecovery()
-        }
+    val status = when (pendingTransition ?: instance?.state) {
+        null -> "正在检查"
+        "ready" -> "正在运行"
+        "stopped" -> if (instance?.managed == true) "已停止" else "尚未设置"
+        "not_prepared" -> "尚未准备"
+        "starting" -> "正在启动"
+        "stopping" -> "正在停止"
+        else -> "需要恢复检查"
     }
     LaunchedEffect(pendingSourceAction, operations.recoveryChecked, operations.busy) {
         val action = pendingSourceAction ?: return@LaunchedEffect
@@ -429,49 +396,59 @@ fun EmbeddedSettingsPage(
             }
         }
     }
-    // Single unified observation loop: adapts to 350ms during start/stop transitions and 1000ms at rest,
-    // avoiding competing probes overwriting fresh transition state.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(access, operations) {
         while (true) {
-            if (!operations.recoveryChecking) {
-                val generation = operations.recoveryGeneration
+            val initialRecovery = !operations.recoveryChecked && operations.recoveryError.isBlank()
+            val recovering = (initialRecovery || recoveryRequested) && !operations.busy && !operations.recoveryChecking
+            if (recovering) {
+                recoveryRequested = false
+                operations.busy = true
+                operations.recoveryChecking = true
+                operations.recoveryError = ""
+                operations.recoveryChecked = false
+                setupHistoryLoaded = false
+            }
+            if (recovering || !operations.recoveryChecking) {
+                val revision = observationRevision
                 try {
-                    val observed = withContext(Dispatchers.IO) { access.observe() }
-                    if (generation == operations.recoveryGeneration && !operations.recoveryChecking) {
+                    val (observed, history) = withContext(Dispatchers.IO) {
+                        if (recovering) access.recoverInterrupted()
+                        access.observe() to access.readHistory()
+                    }
+                    if (recovering || (revision == observationRevision && !operations.recoveryChecking)) {
                         observationError = ""
-                        instance = observed.instance
-                        runtimeTasks = observed.runtimeTasks
-                        sourceReadPermissionValid = observed.sourceReadPermission
-                        refreshSetupHistory()
-                        val cur = observed.instance.state
+                        snapshot = EmbeddedSettingsSnapshot(observed, history.first, history.second)
+                        setupHistoryLoaded = true
+                        if (recovering) operations.recoveryChecked = true
+                        val current = observed.instance.state
                         val target = pendingTransition
-                        if ((target == "starting" && cur in setOf("ready", "waiting_recovery")) ||
-                            (target == "stopping" && cur == "stopped") ||
-                            (target != null && System.currentTimeMillis() - pendingTransitionSince > 22_000L)) {
+                        if (!operations.busy && ((target == "starting" && current in setOf("ready", "waiting_recovery")) ||
+                            (target == "stopping" && current == "stopped") ||
+                            (target != null && SystemClock.elapsedRealtime() - pendingTransitionSince > 22_000L))) {
                             pendingTransition = null
-                        }
-                        if (!operations.busy) status = when (cur) {
-                            "ready" -> "正在运行"
-                            "stopped" -> if (observed.instance.managed) "已停止" else "尚未设置"
-                            "not_prepared" -> "尚未准备"
-                            "stopping" -> "正在停止"
-                            "starting" -> "正在启动"
-                            else -> "需要恢复检查"
                         }
                     }
                 } catch (error: CancellationException) {
+                    if (recovering) operations.recoveryError = "安装记录核对已中断，请重试。"
                     throw error
                 } catch (error: Exception) {
-                    if (generation == operations.recoveryGeneration && !operations.recoveryChecking) {
+                    if (recovering) {
+                        operations.recoveryError = error.message?.takeIf { it.isNotBlank() } ?: "无法读取安装记录。"
+                    } else if (revision == observationRevision && !operations.recoveryChecking) {
                         setupHistoryLoaded = false
                         observationError = error.message?.takeIf { it.isNotBlank() }
                             ?: "无法读取本机实例，原文件和任务保留。"
                     }
+                } finally {
+                    if (recovering) {
+                        operations.recoveryChecking = false
+                        operations.busy = false
+                    }
                 }
             }
             val fastPoll = pendingTransition != null || operations.busy ||
-                instance?.state in setOf("starting", "stopping")
-            delay(if (fastPoll) 350L else 1000L)
+                snapshot?.observation?.instance?.state in setOf("starting", "stopping")
+            withTimeoutOrNull(if (fastPoll) 350L else 1000L) { observationRequests.receive() }
         }
     }
 
@@ -561,13 +538,7 @@ fun EmbeddedSettingsPage(
                 }
                 val task = setupTask
                 if (task != null && operations.activeTaskId == task.id && operations.busy && !task.cancelRequested) {
-                    try {
-                        manager.cancel(task.id)
-                        EmbeddedHost.cancelTool(context)
-                        setupTasks = setupTasks.map { if (it.id == task.id) it.copy(cancelRequested = true, detail = "正在取消") else it }
-                    } catch (error: Exception) {
-                        operations.notice = error.message ?: "取消请求未确认，请检查安装记录。"
-                    }
+                    cancelTask(task)
                 }
             },
             onBack = ::returnToParent,
@@ -747,15 +718,21 @@ fun EmbeddedSettingsPage(
                             activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
                         } else {
                             pendingTransition = "starting"
-                            pendingTransitionSince = System.currentTimeMillis()
+                            pendingTransitionSince = SystemClock.elapsedRealtime()
                             operations.busy = true
+                            requestObservation()
                             scope.launch {
                                 try { withContext(Dispatchers.IO) { EmbeddedHost.start(context) } }
-                                catch (error: Exception) {
+                                catch (error: CancellationException) {
+                                    throw error
+                                } catch (error: Exception) {
                                     pendingTransition = null
                                     operations.notice = error.message ?: "启动未完成，可重试。"
                                 }
-                                finally { operations.busy = false }
+                                finally {
+                                    operations.busy = false
+                                    requestObservation()
+                                }
                             }
                         }
                     },
@@ -763,15 +740,21 @@ fun EmbeddedSettingsPage(
                     secondaryEnabled = !isTransitioning,
                     onSecondaryAction = if (isRunning || isStopping) ({
                         pendingTransition = "stopping"
-                        pendingTransitionSince = System.currentTimeMillis()
+                        pendingTransitionSince = SystemClock.elapsedRealtime()
                         operations.busy = true
+                        requestObservation()
                         scope.launch {
                             try { withContext(Dispatchers.IO) { EmbeddedHost.stop(context) } }
-                            catch (error: Exception) {
+                            catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
                                 pendingTransition = null
                                 operations.notice = error.message ?: "停止未完成。"
                             }
-                            finally { operations.busy = false }
+                            finally {
+                                operations.busy = false
+                                requestObservation()
+                            }
                         }
                     }) else null,
                 )
@@ -886,7 +869,7 @@ fun EmbeddedSettingsPage(
                     ListRow(
                         title = "取消任务",
                         danger = true,
-                        onClick = { manager.cancel(task.id); EmbeddedHost.cancelTool(context) },
+                        onClick = { cancelTask(task) },
                     )
                 }
             }
@@ -972,7 +955,7 @@ fun EmbeddedSettingsPage(
                             operations.busy = false
                             result.onSuccess { msg ->
                                 operations.notice = msg
-                                instance = withContext(Dispatchers.IO) { access.readInstance() }
+                                requestObservation()
                                 if (initialPage != "home" && onBack != null) {
                                     onBack()
                                 } else {

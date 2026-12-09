@@ -281,7 +281,9 @@ TavernRunner::~TavernRunner() {
 
 bool TavernRunner::set_maintenance(bool active) {
     if (active && (m_asyncBusy || !m_maintenanceOwner.isEmpty())) return false;
+    const bool wasInMaintenance = maintenance();
     m_maintenance = active;
+    if (wasInMaintenance != maintenance()) emit maintenance_changed(maintenance());
     return true;
 }
 
@@ -289,6 +291,7 @@ QString TavernRunner::acquire_maintenance_owner() {
     if (m_asyncBusy || m_queuedStop || maintenance() || !m_spec) return {};
     m_maintenanceOwner = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_releaseMaintenanceWhenIdle = false;
+    emit maintenance_changed(true);
     return m_maintenanceOwner;
 }
 
@@ -310,6 +313,7 @@ void TavernRunner::release_drained_maintenance() {
         m_maintenanceOwner.clear();
         m_releaseMaintenanceWhenIdle = false;
         auto drained = std::move(m_maintenanceDrained);
+        emit maintenance_changed(maintenance());
         if (drained) drained();
     }
 }

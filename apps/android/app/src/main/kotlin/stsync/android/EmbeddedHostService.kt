@@ -7,11 +7,16 @@ import android.os.Looper
 import android.os.Messenger
 import android.os.IBinder
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.atomic.AtomicBoolean
 
 // One runtime per process. Restarting creates a fresh V8 lifecycle.
 class EmbeddedHostService : Service() {
     private val started = AtomicBoolean(false)
+    private var activeToolToken: String? = null
+    // The OS releases the lock on process death, including forced termination.
+    private var toolExitLock: RandomAccessFile? = null
+    private var toolStopping = false
     private var diagnosticMode = false
     private val diagnostic by lazy { PrivateDiagnosticController(this) {
         Handler(Looper.getMainLooper()).post {
@@ -34,19 +39,21 @@ class EmbeddedHostService : Service() {
             }) }
             return@Handler true
         }
-        if (it.what == 1) {
+        if (it.what == 1 && activeToolToken == null) {
             File(filesDir, "embedded/desired-state").apply { parentFile?.mkdirs(); writeText("stopped") }
             runCatching { EmbeddedNode.requestStop() }
             Handler(Looper.getMainLooper()).postDelayed({
                 stopSelf()
                 android.os.Process.killProcess(android.os.Process.myPid())
             }, 8000)
-        } else if (it.what == 2) {
-            runCatching { EmbeddedNode.requestStop() }
+        } else if (it.what == EmbeddedHost.CANCEL_TOOL && activeToolToken != null &&
+            it.data.getString("toolAttempt") == activeToolToken && !toolStopping) {
+            toolStopping = true
             Handler(Looper.getMainLooper()).postDelayed({
                 stopSelf()
                 android.os.Process.killProcess(android.os.Process.myPid())
-            }, 3000)
+            }, EmbeddedHost.TOOL_STOP_GRACE_MS)
+            runCatching { EmbeddedNode.requestStop() }
         }
         true
     })
@@ -68,38 +75,58 @@ class EmbeddedHostService : Service() {
                 .setContentIntent(open).setOngoing(true).build())
             return START_NOT_STICKY
         }
-        if (diagnosticMode) return START_NOT_STICKY
-        if (intent?.action == EmbeddedHost.ACTION_CANCEL_TOOL) {
-            runCatching { EmbeddedNode.requestStop() }
-            Handler(Looper.getMainLooper()).postDelayed({
-                stopSelf()
-                android.os.Process.killProcess(android.os.Process.myPid())
-            }, 3000)
-            return START_NOT_STICKY
-        }
+        if (diagnosticMode || activeToolToken != null) return START_NOT_STICKY
         if (intent?.action == EmbeddedHost.ACTION_TOOL) {
-            if (!started.compareAndSet(false, true)) return START_NOT_STICKY
+            val token = intent.getStringExtra("toolAttempt")
+            if (token == null || runCatching { java.util.UUID.fromString(token).toString() }.getOrNull() != token) {
+                if (!started.get()) stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            if (started.get()) return START_NOT_STICKY
+            val attempt = EmbeddedHost.ToolAttempt(this, token)
             startForeground(18885, android.app.Notification.Builder(this, "setup")
                 .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setContentTitle("正在准备酒馆依赖")
                 .setContentText("可以留在 ST-Sync 查看任务进度")
                 .setContentIntent(open).setOngoing(true).build())
-            val task = intent.getStringExtra("task").orEmpty()
+            // Claim the ticket under the exit lock before starting the worker.
+            // Cancellation can now either withdraw the ticket or observe this lock.
+            val lifetime = runCatching { attempt.openExitLock() }.getOrElse {
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            val pid = android.os.Process.myPid()
+            val admitted = runCatching {
+                lifetime.channel.tryLock() != null && attempt.admission.isFile && run {
+                    val ticks = EmbeddedHost.processTicks(pid.toLong())
+                    check(ticks.isNotEmpty())
+                    attempt.publish(attempt.started, "$pid:$ticks")
+                    attempt.admission.delete()
+                }
+            }.getOrDefault(false)
+            if (!admitted) {
+                lifetime.close()
+                stopSelf(startId)
+                return START_NOT_STICKY
+            }
+            toolExitLock = lifetime
+            started.set(true)
+            activeToolToken = token
             val working = intent.getStringExtra("working").orEmpty()
             val script = intent.getStringExtra("script").orEmpty()
             Thread({
-                val result = runCatching { RuntimeLease.exclusive(this) {
-                    EmbeddedNode.run(working, script)
-                } }
-                val exitCode = result.getOrElse { -1 }
-                val resultFile = File(filesDir, "setup/tool-results/$task.json")
-                resultFile.parentFile?.mkdirs()
-                resultFile.writeText(org.json.JSONObject()
-                    .put("exitCode", exitCode)
-                    .put("failure", result.exceptionOrNull()?.message.orEmpty())
-                    .toString())
-                stopSelf()
-                android.os.Process.killProcess(android.os.Process.myPid())
+                try {
+                    val result = runCatching { RuntimeLease.exclusive(this) {
+                        EmbeddedNode.run(working, script)
+                    } }
+                    attempt.publish(attempt.result, org.json.JSONObject()
+                        .put("exitCode", result.getOrElse { -1 })
+                        .put("failure", result.exceptionOrNull()?.message.orEmpty())
+                        .toString())
+                } finally {
+                    stopSelf()
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
             }, "embedded-npm").start()
             return START_NOT_STICKY
         }

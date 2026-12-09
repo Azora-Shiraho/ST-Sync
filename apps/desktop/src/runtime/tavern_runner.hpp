@@ -162,6 +162,7 @@ public:
 
 signals:
     void operation_finished(const QString& operation, const QString& error);
+    void maintenance_changed(bool active);
     void state_changed(const TavernStatus& status);
     void output_line(const QString& line);
     // Recovery found a situation the user must decide about.
