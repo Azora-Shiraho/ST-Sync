@@ -31,7 +31,7 @@ SetupStorageRecoveryTest 调用未修改的生产 SetupTaskStore、AndroidSetupM
 
 ## 首次设置分步界面
 
-`tools/android/test-first-setup-ui.sh` 运行独立的真实 Compose/Robolectric 工程，覆盖分步来源、显式确认、状态恢复、Activity 重建、取消、无障碍语义与主机渲染。工程直接编译生产界面及选择状态 helper，业务回调使用固定测试状态，不执行网络安装、真实文件提供者或用户实例。具体范围见 [首次设置主机验证](first-setup-robolectric/README.md) 与 [分步验证记录](..\..\apps\android\docs\Android首次设置分步验证.md)。
+`tools/android/test-first-setup-ui.sh` 运行独立的真实 Compose/Robolectric 工程，覆盖分步来源、显式确认、状态恢复、Activity 重建、取消、无障碍语义与主机渲染。工程直接编译生产界面及选择状态 helper，业务回调使用固定测试状态，不执行网络安装、真实文件提供者或用户实例。具体范围见 [首次设置主机验证](first-setup-robolectric/README.md) 与 分步验证记录。
 
 EmbeddedSetupRecoveryPageTest 在应用自身的 Robolectric 测试中运行真实 EmbeddedSettingsPage、AndroidSetupManager 和 SetupTaskStore，使用隔离 Context 与 ActivityResultRegistry。故障注入仅替换实例观察与系统权限边界，验证启动核对失败不能被普通轮询覆盖、显式安全重试、历史入口门槛和 SAF 持久授权失败/撤权。用户文件、原记录与偏好逐项核对；不会启动真实服务、网络或 DocumentsProvider。
 
@@ -39,4 +39,4 @@ EmbeddedSetupRecoveryPageTest 在应用自身的 Robolectric 测试中运行真�
 
 `tools/android/test-native-receive-recovery.py` 在专用证据目录编译完整 NativeInbox、NativePush 和 StsyncBridge，运行十七项真实目录与独立 JVM 异常退出回归，并复跑已有错误说明、选择规则与操作状态检查。通过 KOTLINC、STSYNC_KOTLIN_TEST_CLASSPATH 和 STSYNC_JNI_LIBRARY_DIR 提供 Kotlin 编译器、标准库、可执行 Android API 类库、协程库及实际公共 JNI 库；固定云端依赖的版本、来源和摘要见 native-receive-host/dependencies.json。
 
-测试替换设备 Context、对端消息传输和仅用于清单的 Android AtomicFile；接收内容、任务 JSON 持久化、恢复与摘要计算均执行生产实现，路径验证调用实际 JNI。部分文件以原任务从零重试，不实现字节偏移续传。包含非特权 POSIX 读取故障，进程直接退出不代表整机掉电或真机验收。覆盖范围、先红后绿与证据位置见 [Beta 接收中断恢复验证](..\..\docs\archive\evidence\验收证据\2026-11-11-Beta接收中断恢复.md)。
+测试替换设备 Context、对端消息传输和仅用于清单的 Android AtomicFile；接收内容、任务 JSON 持久化、恢复与摘要计算均执行生产实现，路径验证调用实际 JNI。部分文件以原任务从零重试，不实现字节偏移续传。包含非特权 POSIX 读取故障，进程直接退出不代表整机掉电或真机验收。覆盖范围、先红后绿与证据位置见 Beta 接收中断恢复验证。

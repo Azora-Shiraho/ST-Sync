@@ -1,8 +1,0 @@
-{
-  "productionSyntax": "passed",
-  "qualification": "opaque factory dependenciesQualified + exact policy + closure digest",
-  "freshness": "matches_current before and after each host challenge reconstructs source and dependency verification and compares immutable original closure digest",
-  "sourceOnlyAutomaticallyUpgrades": false,
-  "manifestReady": false,
-  "realWindowsValidation": false
-}

@@ -1,4 +1,0 @@
-g++ -std=c++20 -Wall -Wextra -Werror -pedantic -I/workspace/scratch/780c4e5ed964/stsync-owned-vss-runtime-20261113/src -I/workspace/scratch/780c4e5ed964/stsync-owned-vss-runtime-20261113/src/runtime -I/workspace/scratch/780c4e5ed964/stsync-owned-vss-runtime-20261113/tests -fsyntax-only /workspace/scratch/780c4e5ed964/stsync-owned-vss-runtime-20261113/src/runtime/owned_vss_capture.cpp
-/workspace/scratch/780c4e5ed964/stsync-owned-vss-runtime-20261113/src/runtime/owned_vss_capture.cpp:2:2: error: #error "Owned VSS capture must be built only in a dedicated one-shot helper."
-    2 | #error "Owned VSS capture must be built only in a dedicated one-shot helper."
-      |  ^~~~~

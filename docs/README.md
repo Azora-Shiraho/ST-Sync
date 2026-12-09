@@ -1,6 +1,6 @@
 # 项目文档
 
-本目录维护 ST-Sync 的用户指南、产品主来源、跨模块技术方案、发布资料、构建环境说明以及历史验收归档。各代码模块的专属设计、实施计划与调研资料位于各自模块下的 `docs/` 目录。
+本目录维护 ST-Sync 的用户指南、产品主来源、跨模块技术方案、发布资料与构建环境说明。各代码模块的专属设计、实施计划与调研资料位于各自模块下的 `docs/` 目录。
 
 ## 1. 面向用户的文档
 
@@ -41,16 +41,7 @@
 | 测试与固定样本 | [tests/README.md](../tests/README.md) | [固定样本说明](../tests/fixtures/README.md)、[Android 测试](../tests/android/README.md) |
 | 工具与打包 | [tools/README.md](../tools/README.md) | [候选包制作](../packaging/README.md) |
 
-## 4. 历史验收与证据归档
-
-各阶段历史验收记录、设备证据与候选快照统一归档在 `docs/archive/evidence/`，保留原快照事实，不作为当前使用入口：
-
-- `docs/archive/evidence/legacy-2026-10/`：早期（2026-10）电脑端与双端验收记录
-- `docs/archive/evidence/验收证据/`：阶段验收记录与清单（中文命名）
-- `docs/archive/evidence/evidence/`：候选批次与集成验证记录（2026-11）
-- `docs/archive/evidence/validation/` 与 `docs/archive/evidence/root-evidence/`：专项核验与来源摘要
-
-## 5. 维护约定
+## 4. 维护约定
 
 - 代理作用范围、写入边界与共享约定见仓库根 [AGENTS.md](../AGENTS.md)。
 - 工程文档随实现同步更新：能力通过门槛后写入[工程实施状态](工程实施状态.md)，未通过的能力保持验证状态；协议或公共语义变化先更新主来源，再同步实现与样本。

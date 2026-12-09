@@ -1,7 +1,0 @@
-# Android实际启动链修复
-
-完整原始导入/source/index/blobs不再交给npm修改。新独立运行副本完整复制原文件/空目录/依赖/sidecar，源及复制前后摘要核对；只允许本机依赖目录和依赖就绪标记变化，激活前重验原作业/attempt与运行副本。npm忽略scripts且不生成bin链接。失败/取消不替换现有实例。
-
-浏览器恢复配置不再依赖一次configure参数：由当前RuntimeStore目标的已认证导入attempt与持久化metadata重新校验stage，普通启动configure()不会擦除；换来源/目标不能复用旧stage。
-
-实际candidate30官方guard与整app compileDebugKotlin成功；重点实SQLite重启解析、最后有界读取通过。尚未APK、完整runtime闭包或真实浏览器/设备执行。普通restore-only路由与持久消费ACK仍另行修复，不能把这次编译当端到端恢复成功。

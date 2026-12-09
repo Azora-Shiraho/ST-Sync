@@ -47,7 +47,7 @@ Microsoft 对挂载目录的规则是分别捕获目标卷并正确映射。首�
 
 准备成功后仍重新核对设备配对和共享授权，再获取原有来源持有。辅助程序收到单次捕获绑定及原始截止时间后才进入既有捕获流程；UAC 等待不占用或延长来源冻结窗口。恢复目录与锁由辅助程序从已认证且持续保留的父进程句柄表复制，普通界面不取得高权限子进程的句柄复制权限。句柄元数据、单次交接、退出观察、快照清理与发布门槛保持独立。取消提权、身份改变、准备超时或通道中断均拒绝捕获。
 
-这项接线不证明 VSS 成功，也不代表完整接续已通过。最小原生验证为：普通权限界面发起一次隔离完整接续；验证 UAC 取消未暂停来源；核对成功作业的源端恢复、目标内容及浏览器接续。只对本次改动涉及的路径验证，不展开无关冒烟矩阵。详见[辅助进程提权接线记录](..\..\..\docs\archive\evidence\验收证据\2026-11-18-辅助进程提权接线.md)。
+这项接线不证明 VSS 成功，也不代表完整接续已通过。最小原生验证为：普通权限界面发起一次隔离完整接续；验证 UAC 取消未暂停来源；核对成功作业的源端恢复、目标内容及浏览器接续。只对本次改动涉及的路径验证，不展开无关冒烟矩阵。详见辅助进程提权接线记录。
 
 1. 在辅助进程的专用拥有者线程使用 CoInitializeEx，选择 COINIT_MULTITHREADED。S_OK 与 S_FALSE 都须匹配 CoUninitialize；RPC_E_CHANGED_MODE 拒绝，不借用未知 apartment。COM 接口不直接交给 Qt 线程，也不由未初始化的取消线程调用。[COM 线程初始化](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex)
 2. 在任何隐式 COM 安全初始化前，进程只调用一次 CoInitializeSecurity。首版本地卷不需要 RVSS，采用 RPC_C_AUTHN_LEVEL_PKT_PRIVACY、RPC_C_IMP_LEVEL_IDENTIFY、EOAC_NONE；明确回调访问描述符包含 VSS 必需主体，不能只允许当前用户而意外阻断 writers。不得修改机器级 VssAccessControl 注册表来绕过拒绝。[请求器安全要求](https://learn.microsoft.com/en-us/windows/win32/vss/security-considerations-for-requestors)

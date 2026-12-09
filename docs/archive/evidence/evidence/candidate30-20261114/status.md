@@ -1,5 +1,0 @@
-# 候选30状态保存
-
-保存浏览器草稿/必要非认证IndexedDB状态的host导出、认证ready元数据、Android隔离验证/stage和受控host参数。恢复路由本身11项scoped测试通过，协议26项通过，Android定向13项通过；这些不是实际启动恢复完成。
-
-明确未闭环：当前restore路由只在scopedCommand模式注册，普通Androidhost只提供restore环境变量，可能未注册route/未发page-ticket。正在修复独立restore-only启动路径；不能直接打开整个冻结模式作为替代。候选30未实机、未APK，生产门禁关闭。
