@@ -1,7 +1,9 @@
 package stsync.android.ui
 
 import android.graphics.ImageDecoder
+import android.graphics.drawable.Animatable2
 import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.widget.ImageView
 import androidx.activity.compose.BackHandler
@@ -479,27 +481,55 @@ private fun WelcomeHeroAnimationStage(
         return
     }
 
-    val rawRes = if (dark) R.raw.welcome_hero_dark else R.raw.welcome_hero_light
-    val animatedDrawable = remember(rawRes) {
+    val introRes = if (dark) R.raw.welcome_hero_dark else R.raw.welcome_hero_light
+    val idleRes = if (dark) R.raw.welcome_hero_idle_dark else R.raw.welcome_hero_idle_light
+    val introDrawable = remember(introRes) {
         runCatching {
-            val source = ImageDecoder.createSource(context.resources, rawRes)
+            val source = ImageDecoder.createSource(context.resources, introRes)
             ImageDecoder.decodeDrawable(source)
         }.getOrNull()
     }
+    val idleDrawable = remember(idleRes) {
+        runCatching {
+            val source = ImageDecoder.createSource(context.resources, idleRes)
+            ImageDecoder.decodeDrawable(source)
+        }.getOrNull()
+    }
+    var showingIdle by remember(introRes) { mutableStateOf(false) }
 
-    DisposableEffect(animatedDrawable) {
-        if (animatedDrawable is AnimatedImageDrawable) {
-            animatedDrawable.repeatCount = 0
-            animatedDrawable.start()
+    DisposableEffect(introDrawable, idleDrawable) {
+        showingIdle = false
+        val callback = object : Animatable2.AnimationCallback() {
+            override fun onAnimationEnd(drawable: Drawable?) {
+                if (idleDrawable is AnimatedImageDrawable) {
+                    idleDrawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+                    showingIdle = true
+                    idleDrawable.start()
+                }
+            }
+        }
+        if (introDrawable is AnimatedImageDrawable) {
+            introDrawable.repeatCount = 0
+            introDrawable.registerAnimationCallback(callback)
+            introDrawable.start()
+        } else if (idleDrawable is AnimatedImageDrawable) {
+            idleDrawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+            showingIdle = true
+            idleDrawable.start()
         }
         onDispose {
-            if (animatedDrawable is AnimatedImageDrawable) {
-                animatedDrawable.stop()
+            if (introDrawable is AnimatedImageDrawable) {
+                introDrawable.unregisterAnimationCallback(callback)
+                introDrawable.stop()
+            }
+            if (idleDrawable is AnimatedImageDrawable) {
+                idleDrawable.stop()
             }
         }
     }
 
-    if (animatedDrawable == null) {
+    val activeDrawable = if (showingIdle && idleDrawable != null) idleDrawable else introDrawable
+    if (activeDrawable == null) {
         Image(
             painter = painterResource(staticRes),
             contentDescription = "ST-Sync 欢迎动画",
@@ -514,12 +544,12 @@ private fun WelcomeHeroAnimationStage(
             ImageView(ctx).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 contentDescription = "ST-Sync 欢迎动画"
-                setImageDrawable(animatedDrawable)
+                setImageDrawable(activeDrawable)
             }
         },
         update = { view ->
-            if (view.drawable !== animatedDrawable) {
-                view.setImageDrawable(animatedDrawable)
+            if (view.drawable !== activeDrawable) {
+                view.setImageDrawable(activeDrawable)
             }
         },
         modifier = modifier,

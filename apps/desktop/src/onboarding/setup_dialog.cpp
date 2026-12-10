@@ -730,6 +730,14 @@ private:
         std::uint32_t length = 0;
     };
 
+    struct FramePack {
+        QByteArray bytes;
+        QVector<FrameSlice> slices;
+        int fps = 30;
+        int staticIndex = 0;
+        bool loaded = false;
+    };
+
     static std::uint16_t readU16(const char* ptr) {
         std::uint16_t raw = 0;
         std::memcpy(&raw, ptr, sizeof(raw));
@@ -742,38 +750,21 @@ private:
         return qFromLittleEndian(raw);
     }
 
-    void loadForCurrentTheme() {
-        const bool dark = Theme::instance().isDark();
-        if (m_loaded && m_loadedDark == dark) {
-            decodeFrame(Theme::instance().reduceMotion() ? m_staticIndex : m_frameIndex);
-            return;
-        }
-        m_loadedDark = dark;
-        m_loaded = false;
-        m_slices.clear();
-        m_packBytes.clear();
-
-        const QString resourcePath = dark ? QStringLiteral(":/stsync/welcome/hero_dark.staf")
-                                          : QStringLiteral(":/stsync/welcome/hero_light.staf");
+    static FramePack loadPack(const QString& resourcePath) {
+        FramePack pack;
         QFile file(resourcePath);
-        if (!file.open(QIODevice::ReadOnly)) {
-            return;
-        }
+        if (!file.open(QIODevice::ReadOnly)) return pack;
         const QByteArray bytes = file.readAll();
-        if (bytes.size() < 20 || std::memcmp(bytes.constData(), "STAF", 4) != 0) {
-            return;
-        }
+        if (bytes.size() < 20 || std::memcmp(bytes.constData(), "STAF", 4) != 0) return pack;
 
         const char* rawBytes = bytes.constData();
         const std::uint16_t fps = readU16(rawBytes + 4);
         const std::uint32_t frameCount = readU32(rawBytes + 12);
         const std::uint32_t staticIdx = readU32(rawBytes + 16);
         const std::size_t tableEnd = 20u + static_cast<std::size_t>(frameCount) * 8u;
-        if (frameCount == 0 || tableEnd > static_cast<std::size_t>(bytes.size())) {
-            return;
-        }
+        if (frameCount == 0 || tableEnd > static_cast<std::size_t>(bytes.size())) return pack;
 
-        m_slices.reserve(static_cast<int>(frameCount));
+        pack.slices.reserve(static_cast<int>(frameCount));
         for (std::uint32_t i = 0; i < frameCount; ++i) {
             const char* entry = rawBytes + 20u + static_cast<std::size_t>(i) * 8u;
             FrameSlice slice;
@@ -781,33 +772,66 @@ private:
             slice.length = readU32(entry + 4);
             if (static_cast<std::size_t>(slice.offset) + slice.length >
                 static_cast<std::size_t>(bytes.size())) {
-                m_slices.clear();
-                return;
+                pack.slices.clear();
+                return pack;
             }
-            m_slices.push_back(slice);
+            pack.slices.push_back(slice);
         }
 
-        m_packBytes = bytes;
-        m_fps = std::clamp<int>(static_cast<int>(fps), 10, 60);
-        m_staticIndex = std::min<int>(static_cast<int>(staticIdx), m_slices.size() - 1);
-        if (m_frameIndex >= m_slices.size()) {
-            m_frameIndex = 0;
+        pack.bytes = bytes;
+        pack.fps = std::clamp<int>(static_cast<int>(fps), 10, 60);
+        pack.staticIndex = std::min<int>(static_cast<int>(staticIdx), pack.slices.size() - 1);
+        pack.loaded = true;
+        return pack;
+    }
+
+    void loadForCurrentTheme() {
+        const bool dark = Theme::instance().isDark();
+        if (m_intro.loaded && m_loadedDark == dark) {
+            decodeActiveFrame();
+            return;
         }
-        m_loaded = true;
-        m_timer->setInterval(std::max(16, 1000 / m_fps));
-        decodeFrame(Theme::instance().reduceMotion() ? m_staticIndex : m_frameIndex);
+        m_loadedDark = dark;
+        m_intro = loadPack(dark ? QStringLiteral(":/stsync/welcome/hero_dark.staf")
+                                : QStringLiteral(":/stsync/welcome/hero_light.staf"));
+        m_idle = loadPack(dark ? QStringLiteral(":/stsync/welcome/hero_idle_dark.staf")
+                               : QStringLiteral(":/stsync/welcome/hero_idle_light.staf"));
+
+        if (m_intro.loaded) {
+            m_timer->setInterval(std::max(16, 1000 / m_intro.fps));
+        }
+        decodeActiveFrame();
+    }
+
+    void decodeActiveFrame() {
+        if (Theme::instance().reduceMotion()) {
+            if (m_idle.loaded) {
+                decodeFrame(m_idle, m_idle.staticIndex);
+            } else if (m_intro.loaded) {
+                decodeFrame(m_intro, m_intro.staticIndex);
+            }
+            return;
+        }
+        if (m_inIdleLoop && m_idle.loaded) {
+            decodeFrame(m_idle, m_frameIndex % static_cast<int>(m_idle.slices.size()));
+        } else if (m_intro.loaded) {
+            decodeFrame(m_intro, std::min<int>(m_frameIndex, static_cast<int>(m_intro.slices.size()) - 1));
+        }
     }
 
     void syncPlayback() {
-        if (!m_loaded || m_slices.isEmpty()) {
+        if (!m_intro.loaded || m_intro.slices.isEmpty()) {
             m_timer->stop();
             return;
         }
-        if (Theme::instance().reduceMotion() || m_finished) {
+        if (Theme::instance().reduceMotion()) {
             m_timer->stop();
-            m_frameIndex = m_staticIndex;
-            decodeFrame(m_staticIndex);
+            decodeActiveFrame();
             update();
+            return;
+        }
+        if (m_inIdleLoop && !m_idle.loaded) {
+            m_timer->stop();
             return;
         }
         if (isVisible() && !m_timer->isActive()) {
@@ -817,45 +841,69 @@ private:
     }
 
     void advanceFrame() {
-        if (!m_loaded || m_slices.isEmpty() || Theme::instance().reduceMotion() || m_finished) {
+        if (!m_intro.loaded || Theme::instance().reduceMotion()) {
             m_timer->stop();
             return;
         }
-        const int lastIdx = m_slices.size() - 1;
         const qint64 elapsedMs = m_clock.elapsed();
-        const int targetIdx = std::min(lastIdx, static_cast<int>((elapsedMs * m_fps) / 1000));
+        if (!m_inIdleLoop) {
+            const int lastIdx = m_intro.slices.size() - 1;
+            const int targetIdx = static_cast<int>((elapsedMs * m_intro.fps) / 1000);
+            if (targetIdx >= m_intro.slices.size()) {
+                // Seamless handoff to the C1-continuous ambient idle loop.
+                m_inIdleLoop = true;
+                m_frameIndex = 0;
+                m_clock.restart();
+                if (m_idle.loaded) {
+                    m_timer->setInterval(std::max(16, 1000 / m_idle.fps));
+                    decodeFrame(m_idle, 0);
+                    update();
+                } else {
+                    decodeFrame(m_intro, lastIdx);
+                    update();
+                    m_timer->stop();
+                }
+                return;
+            }
+            if (targetIdx != m_frameIndex) {
+                m_frameIndex = targetIdx;
+                decodeFrame(m_intro, m_frameIndex);
+                update();
+            }
+            return;
+        }
+
+        if (!m_idle.loaded || m_idle.slices.isEmpty()) {
+            m_timer->stop();
+            return;
+        }
+        const int targetIdx =
+            static_cast<int>((elapsedMs * m_idle.fps) / 1000) % m_idle.slices.size();
         if (targetIdx != m_frameIndex) {
             m_frameIndex = targetIdx;
-            decodeFrame(m_frameIndex);
+            decodeFrame(m_idle, m_frameIndex);
             update();
-        }
-        if (targetIdx >= lastIdx) {
-            m_finished = true;
-            m_timer->stop();
         }
     }
 
-    void decodeFrame(int index) {
-        if (!m_loaded || index < 0 || index >= m_slices.size()) return;
-        const FrameSlice& s = m_slices[index];
+    void decodeFrame(const FramePack& pack, int index) {
+        if (!pack.loaded || index < 0 || index >= pack.slices.size()) return;
+        const FrameSlice& s = pack.slices[index];
         QImage img;
-        if (img.loadFromData(reinterpret_cast<const uchar*>(m_packBytes.constData() + s.offset),
+        if (img.loadFromData(reinterpret_cast<const uchar*>(pack.bytes.constData() + s.offset),
                              static_cast<int>(s.length), "JPG")) {
             m_currentFrame = std::move(img);
         }
     }
 
-    QByteArray m_packBytes;
-    QVector<FrameSlice> m_slices;
+    FramePack m_intro;
+    FramePack m_idle;
     QImage m_currentFrame;
     QTimer* m_timer = nullptr;
     QElapsedTimer m_clock;
-    int m_fps = 30;
     int m_frameIndex = 0;
-    int m_staticIndex = 0;
-    bool m_loaded = false;
     bool m_loadedDark = false;
-    bool m_finished = false;
+    bool m_inIdleLoop = false;
 };
 
 }  // namespace
