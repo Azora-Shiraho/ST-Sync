@@ -1,0 +1,6 @@
+<RCC>
+    <qresource prefix="/stsync/welcome">
+        <file alias="hero_light.staf">welcome/welcome_hero_light.staf</file>
+        <file alias="hero_dark.staf">welcome/welcome_hero_dark.staf</file>
+    </qresource>
+</RCC>

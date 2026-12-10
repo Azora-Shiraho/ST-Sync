@@ -250,7 +250,7 @@ if(STSYNC_BUILD_OWNED_HELPER_DIAGNOSTIC AND WIN32)
     add_dependencies(stsync_recovery_custody_native_probe stsync_owned_helper_diagnostic)
 endif()
 
-qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc resources/managed_candidate.qrc)
+qt_add_resources(STSYNC_APPLICATION_ICON_RESOURCES resources/application_icon.qrc resources/managed_candidate.qrc resources/welcome_animation.qrc)
 
 set(STSYNC_DESKTOP_SOURCES
     ${STSYNC_APPLICATION_ICON_RESOURCES}
