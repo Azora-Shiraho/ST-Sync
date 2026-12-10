@@ -2,7 +2,7 @@
 
 当前版本发布入口见 [GitHub Releases](https://github.com/Azora-Shiraho/ST-Sync/releases)：
 
-- 最新预发行版：[ST-Sync 0.3.1-alpha.20261207](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.3.1-alpha.20261207)（提供 Windows 便携含环境版 / 精简版与 Android 双 ABI 签名 APK）
+- 最新预发行版：[ST-Sync 0.4.0-beta.20261210](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.4.0-beta.20261210)（Beta 通道首版，提供 Windows 便携含环境版 / 精简版与 Android 双 ABI 签名 APK）
 - 历史稳定版：[ST-Sync 0.1.1](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.1.1)
 
 | 阅读目的 | 入口 | 读者 |
