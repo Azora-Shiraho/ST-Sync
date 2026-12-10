@@ -641,7 +641,7 @@ public:
     explicit WelcomeAnimationStage(QWidget* parent = nullptr) : QWidget(parent) {
         const Theme& theme = Theme::instance();
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setFixedHeight(theme.scaled(248.0));
+        setFixedHeight(theme.scaled(264.0));
 
         m_timer = new QTimer(this);
         m_timer->setTimerType(Qt::PreciseTimer);
@@ -650,7 +650,7 @@ public:
         loadForCurrentTheme();
 
         connect(&Theme::instance(), &Theme::changed, this, [this] {
-            setFixedHeight(Theme::instance().scaled(248.0));
+            setFixedHeight(Theme::instance().scaled(264.0));
             loadForCurrentTheme();
             syncPlayback();
             update();
@@ -671,23 +671,17 @@ protected:
     void paintEvent(QPaintEvent*) override {
         const Theme& theme = Theme::instance();
         const ThemeTokens& t = theme.tokens();
-        const bool dark = theme.isDark();
+        const QColor sheetBg = t.surface;
 
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
-        const QRectF bounds = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-        const double radius = theme.scaled(16.0);
-        QPainterPath clipPath;
-        clipPath.addRoundedRect(bounds, radius, radius);
-
-        p.save();
-        p.setClipPath(clipPath);
-        p.fillRect(bounds, dark ? QColor(0x0B, 0x0F, 0x1A) : QColor(0xF6, 0xF8, 0xFC));
+        const QRectF bounds(rect());
+        p.fillRect(bounds, sheetBg);
 
         if (!m_currentFrame.isNull()) {
-            // Cover-fit (KeepAspectRatioByExpanding) centered in the stage.
+            // Cover-fit centered in the stage.
             const QSizeF imgSize = m_currentFrame.size();
             const double scaleX = bounds.width() / std::max(1.0, imgSize.width());
             const double scaleY = bounds.height() / std::max(1.0, imgSize.height());
@@ -699,14 +693,35 @@ protected:
                                     drawW, drawH);
             p.drawImage(targetRect, m_currentFrame);
         }
-        p.restore();
 
-        // Subtle studio hairline rim so the full-bleed stage separates cleanly from the sheet.
-        QColor borderCol = dark ? QColor(0xFF, 0xFF, 0xFF, 22) : t.border;
-        if (!dark) borderCol.setAlphaF(0.65f);
-        p.setPen(QPen(borderCol, 1.0));
-        p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(bounds, radius, radius);
+        // Seamless 4-edge studio feather into sheetBg so the animation melts directly
+        // into the welcome page with zero box or border seam.
+        QColor transparent = sheetBg;
+        transparent.setAlpha(0);
+
+        const double topFade = theme.scaled(36.0);
+        const double botFade = theme.scaled(48.0);
+        const double sideFade = theme.scaled(56.0);
+
+        QLinearGradient gTop(0.0, bounds.top(), 0.0, bounds.top() + topFade);
+        gTop.setColorAt(0.0, sheetBg);
+        gTop.setColorAt(1.0, transparent);
+        p.fillRect(QRectF(bounds.left(), bounds.top(), bounds.width(), topFade), gTop);
+
+        QLinearGradient gBot(0.0, bounds.bottom() - botFade, 0.0, bounds.bottom());
+        gBot.setColorAt(0.0, transparent);
+        gBot.setColorAt(1.0, sheetBg);
+        p.fillRect(QRectF(bounds.left(), bounds.bottom() - botFade, bounds.width(), botFade), gBot);
+
+        QLinearGradient gLeft(bounds.left(), 0.0, bounds.left() + sideFade, 0.0);
+        gLeft.setColorAt(0.0, sheetBg);
+        gLeft.setColorAt(1.0, transparent);
+        p.fillRect(QRectF(bounds.left(), bounds.top(), sideFade, bounds.height()), gLeft);
+
+        QLinearGradient gRight(bounds.right() - sideFade, 0.0, bounds.right(), 0.0);
+        gRight.setColorAt(0.0, transparent);
+        gRight.setColorAt(1.0, sheetBg);
+        p.fillRect(QRectF(bounds.right() - sideFade, bounds.top(), sideFade, bounds.height()), gRight);
     }
 
 private:
@@ -788,8 +803,9 @@ private:
             m_timer->stop();
             return;
         }
-        if (Theme::instance().reduceMotion()) {
+        if (Theme::instance().reduceMotion() || m_finished) {
             m_timer->stop();
+            m_frameIndex = m_staticIndex;
             decodeFrame(m_staticIndex);
             update();
             return;
@@ -801,17 +817,21 @@ private:
     }
 
     void advanceFrame() {
-        if (!m_loaded || m_slices.isEmpty() || Theme::instance().reduceMotion()) {
+        if (!m_loaded || m_slices.isEmpty() || Theme::instance().reduceMotion() || m_finished) {
             m_timer->stop();
             return;
         }
+        const int lastIdx = m_slices.size() - 1;
         const qint64 elapsedMs = m_clock.elapsed();
-        const int targetIdx =
-            static_cast<int>((elapsedMs * m_fps) / 1000) % m_slices.size();
+        const int targetIdx = std::min(lastIdx, static_cast<int>((elapsedMs * m_fps) / 1000));
         if (targetIdx != m_frameIndex) {
             m_frameIndex = targetIdx;
             decodeFrame(m_frameIndex);
             update();
+        }
+        if (targetIdx >= lastIdx) {
+            m_finished = true;
+            m_timer->stop();
         }
     }
 
@@ -835,6 +855,7 @@ private:
     int m_staticIndex = 0;
     bool m_loaded = false;
     bool m_loadedDark = false;
+    bool m_finished = false;
 };
 
 }  // namespace
@@ -844,18 +865,19 @@ void SetupDialog::buildWelcomeStep() {
     const ThemeTokens& t = theme.tokens();
     auto* page = new QWidget(this);
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, theme.scaled(4.0));
-    layout->setSpacing(theme.scaled(16.0));
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(theme.scaled(12.0));
 
-    // Top 55% immersive full-bleed studio animation stage (auto Light/Dark + reduceMotion)
+    layout->addStretch(1);
+
+    // Top immersive borderless studio animation stage (plays once and settles on bloom frame)
     auto* heroStage = new WelcomeAnimationStage(page);
     layout->addWidget(heroStage);
 
     // Bottom clean Apple-style title + one-line subtitle + 3 concise capability pills
     auto* textBlock = new QWidget(page);
     auto* textLayout = new QVBoxLayout(textBlock);
-    textLayout->setContentsMargins(theme.scaled(8.0), theme.scaled(2.0),
-                                   theme.scaled(8.0), 0);
+    textLayout->setContentsMargins(theme.scaled(8.0), 0, theme.scaled(8.0), 0);
     textLayout->setSpacing(theme.scaled(8.0));
 
     auto* welcomeTitle = new Label(QStringLiteral("欢迎使用 ST-Sync"), TextRole::kTitle, textBlock);
@@ -868,7 +890,7 @@ void SetupDialog::buildWelcomeStep() {
     intro->setAlignment(Qt::AlignCenter);
     textLayout->addWidget(intro);
 
-    textLayout->addSpacing(theme.scaled(8.0));
+    textLayout->addSpacing(theme.scaled(12.0));
 
     struct PillMeta {
         Icon icon;
@@ -891,8 +913,9 @@ void SetupDialog::buildWelcomeStep() {
     for (int i = 0; i < pills.size(); ++i) {
         const PillMeta& item = pills[i];
         auto* pill = new QWidget(pillsRow);
+        pill->setObjectName(QStringLiteral("welcomePill"));
         auto* pillLayout = new QHBoxLayout(pill);
-        pillLayout->setContentsMargins(theme.scaled(12.0), theme.scaled(7.0),
+        pillLayout->setContentsMargins(theme.scaled(13.0), theme.scaled(7.0),
                                        theme.scaled(14.0), theme.scaled(7.0));
         pillLayout->setSpacing(theme.scaled(7.0));
 
@@ -936,7 +959,8 @@ void SetupDialog::buildWelcomeStep() {
         QColor border = tk.accent;
         border.setAlphaF(th.isDark() ? 0.28f : 0.16f);
         const QString style = QStringLiteral(
-            "QWidget { background: %1; border: 1px solid %2; border-radius: %3px; }")
+            "QWidget#welcomePill { background: %1; border: 1px solid %2; border-radius: %3px; }"
+            "QWidget#welcomePill QLabel { background: transparent; border: none; }")
                                   .arg(bg.name(QColor::HexArgb))
                                   .arg(border.name(QColor::HexArgb))
                                   .arg(th.scaled(16.0));

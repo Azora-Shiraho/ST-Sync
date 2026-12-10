@@ -368,12 +368,12 @@ private fun WelcomeStepBody() {
     val palette = LocalGlassPalette.current
     val reducedMotion = LocalReducedMotion.current
 
-    // Top 55% full-bleed studio animation stage with seamless bottom fade into sheet surface
+    // Top immersive studio animation stage with seamless 4-edge blend into sheet surface
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(276.dp)
-            .background(if (palette.dark) Color(0xFF0B0F1A) else Color(0xFFF6F8FC)),
+            .height(292.dp)
+            .background(palette.solidSurface),
     ) {
         WelcomeHeroAnimationStage(
             dark = palette.dark,
@@ -382,11 +382,44 @@ private fun WelcomeStepBody() {
         )
         Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .height(48.dp)
+                .height(34.dp)
                 .background(
                     Brush.verticalGradient(
+                        colors = listOf(palette.solidSurface, Color.Transparent),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(64.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, palette.solidSurface),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .width(36.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(palette.solidSurface, Color.Transparent),
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .width(36.dp)
+                .background(
+                    Brush.horizontalGradient(
                         colors = listOf(Color.Transparent, palette.solidSurface),
                     ),
                 ),
@@ -398,7 +431,7 @@ private fun WelcomeStepBody() {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 24.dp)
-            .padding(top = 12.dp, bottom = 8.dp),
+            .padding(top = 10.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -456,7 +489,7 @@ private fun WelcomeHeroAnimationStage(
 
     DisposableEffect(animatedDrawable) {
         if (animatedDrawable is AnimatedImageDrawable) {
-            animatedDrawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+            animatedDrawable.repeatCount = 0
             animatedDrawable.start()
         }
         onDispose {
@@ -487,9 +520,6 @@ private fun WelcomeHeroAnimationStage(
         update = { view ->
             if (view.drawable !== animatedDrawable) {
                 view.setImageDrawable(animatedDrawable)
-            }
-            if (animatedDrawable is AnimatedImageDrawable && !animatedDrawable.isRunning) {
-                animatedDrawable.start()
             }
         },
         modifier = modifier,
