@@ -53,7 +53,7 @@ endif()
 project(STSync
     VERSION ${_STSYNC_BASE_VERSION}
     DESCRIPTION "ST-Sync desktop and Android tavern manager"
-    LANGUAGES CXX)
+    LANGUAGES C CXX)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 

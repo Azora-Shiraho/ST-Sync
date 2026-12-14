@@ -17,6 +17,7 @@
 #include "stsync/core/sync_mapping.hpp"
 #include "stsync/core/sync_scope.hpp"
 #include "stsync/core/tavern_layout.hpp"
+#include "stsync/core/update_manifest.hpp"
 #include "stsync/core/utf8.hpp"
 #include "stsync/protocol/json.hpp"
 #include "test_support.hpp"
@@ -1140,4 +1141,63 @@ STSYNC_TEST(plan_delete_modify_cannot_keep_two_nonexistent_copies) {
         STSYNC_CHECK(!core::is_executable(plan.entries.front()));
         STSYNC_CHECK(core::effective_action(plan.entries.front()) == core::SyncAction::kNone);
     }
+}
+
+STSYNC_TEST(update_manifest_verifies_rfc8032_ed25519_vector) {
+    // RFC 8032 Section 7.1 TEST 1 (empty message)
+    const std::array<std::uint8_t, 32> pubkey = {
+        0xD7, 0x5A, 0x98, 0x01, 0x82, 0xB1, 0x0A, 0xB7,
+        0xD5, 0x4B, 0xFE, 0xD3, 0xC9, 0x64, 0x07, 0x3A,
+        0x0E, 0xE1, 0x72, 0xF3, 0xDA, 0xA6, 0x23, 0x25,
+        0xAF, 0x02, 0x1A, 0x68, 0xF7, 0x07, 0x51, 0x1A,
+    };
+    // Base64 of RFC 8032 Test 1 64-byte signature:
+    // e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e06522490155
+    // 5fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b
+    const std::string valid_sig_b64 =
+        "5VZDA" "MNg" "rHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc+bRr0lv18FlbviRlUUF"
+        "DjnoQCw==";
+    STSYNC_CHECK(core::verify_ed25519_base64("", valid_sig_b64, pubkey));
+    STSYNC_CHECK(core::verify_ed25519_base64("", "  " + valid_sig_b64 + "\r\n", pubkey));
+    // Tampered message must fail
+    STSYNC_CHECK(!core::verify_ed25519_base64("x", valid_sig_b64, pubkey));
+    // Tampered signature must fail
+    std::string bad_sig = valid_sig_b64;
+    bad_sig[0] = (bad_sig[0] == '5') ? '6' : '5';
+    STSYNC_CHECK(!core::verify_ed25519_base64("", bad_sig, pubkey));
+    // Malformed / wrong-length Base64 must fail closed
+    STSYNC_CHECK(!core::verify_ed25519_base64("", "not-base64!!!", pubkey));
+    STSYNC_CHECK(!core::verify_ed25519_base64("", "AAAA", pubkey));
+}
+
+STSYNC_TEST(update_manifest_parses_and_orders_versions) {
+    const auto v_alpha = core::parse_version("0.4.0-alpha.20261207");
+    const auto v_beta1 = core::parse_version("v0.4.0-beta.20261210");
+    const auto v_beta2 = core::parse_version("0.4.0-beta.20261210.2");
+    const auto v_rc = core::parse_version("0.4.0-rc.20261210");
+    const auto v_rel = core::parse_version("0.4.0");
+    const auto v_next_beta = core::parse_version("0.4.1-beta.20261211");
+    const auto v_next_rel = core::parse_version("0.4.1");
+
+    STSYNC_CHECK(v_alpha.has_value());
+    STSYNC_CHECK(v_beta1.has_value());
+    STSYNC_CHECK(v_beta2.has_value());
+    STSYNC_CHECK(v_rc.has_value());
+    STSYNC_CHECK(v_rel.has_value());
+    STSYNC_CHECK(v_next_beta.has_value());
+    STSYNC_CHECK(v_next_rel.has_value());
+
+    STSYNC_CHECK(core::is_update_available("0.4.0-alpha.20261207", "0.4.0-beta.20261210"));
+    STSYNC_CHECK(core::is_update_available("0.4.0-beta.20261210", "0.4.0-beta.20261210.2"));
+    STSYNC_CHECK(core::is_update_available("0.4.0-beta.20261210.2", "0.4.0-rc.20261210"));
+    STSYNC_CHECK(core::is_update_available("0.4.0-rc.20261210", "0.4.0"));
+    STSYNC_CHECK(core::is_update_available("0.4.0", "0.4.1-beta.20261211"));
+    STSYNC_CHECK(core::is_update_available("0.4.1-beta.20261211", "0.4.1"));
+
+    STSYNC_CHECK(!core::is_update_available("0.4.0", "0.4.0"));
+    STSYNC_CHECK(!core::is_update_available("0.4.0", "0.4.0-beta.20261210"));
+    STSYNC_CHECK(!core::is_update_available("0.4.0", "bad-version"));
+    STSYNC_CHECK(!core::parse_version("").has_value());
+    STSYNC_CHECK(!core::parse_version("0.4").has_value());
+    STSYNC_CHECK(!core::parse_version("0.4.0-unknown.20261210").has_value());
 }

@@ -11,6 +11,7 @@
 | 在 Windows 上安装、连接手机与升级 | [Windows 便携版使用说明](../user/Windows便携版使用说明.md) | 使用者 |
 | 在 Android 上安装、升级与保护已有资料 | [Android 版安装与升级说明](../user/Android版安装与升级说明.md) | 使用者 |
 | Android 发布签名与版本递增规范 | [Android 签名与发版说明](Android签名与发版说明.md) | 发布维护者 |
+| 自动更新清单规范与 Ed25519 签名 | [自动更新清单与签名说明](自动更新清单与签名说明.md) | 发布维护者 |
 | Windows Qt 动态库替换与源码义务 | [Qt 动态库替换与源码说明](Qt动态库替换与源码说明.md) | 发布维护者、再分发者 |
 | Windows SDK 运行库分发说明 | [Windows SDK 运行库分发说明](Windows-SDK运行库分发说明.md) | 发布维护者、再分发者 |
 | 查找第三方许可原文、源码绑定与核查材料 | [第三方材料索引](third-party/README.md) | 开发者、发布维护者 |

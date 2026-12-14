@@ -22,6 +22,12 @@ ST-Sync 自有源码采用 **Apache-2.0** 许可证（见 [LICENSE](LICENSE)）�
 | `libc++_shared.so`（Android NDK） | Apache-2.0 with LLVM Exception | C++ 标准库运行时 |
 | Kotlin / AndroidX / Jetpack Compose / Coroutines | Apache-2.0 | Android 应用框架与 UI 组件 |
 
+## 公共核心（Core）
+
+| 组件 | 来源 | 许可证 | 说明 |
+| --- | --- | --- | --- |
+| Monocypher 4.0.2 | <https://github.com/LoupVaillant/Monocypher> | BSD-2-Clause OR CC0-1.0 | 跨平台 Ed25519 更新清单验签 |
+
 ## 图标与动效资产
 
 | 组件 | 来源 | 许可证 |
