@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "channel": "release",
+  "version": "0.4.0",
+  "androidVersionCode": 4009001,
+  "minSupportedVersion": "0.3.0",
+  "requiresRuntimeUpdate": false,
+  "publishedAtUtc": "2026-12-14T03:10:26Z",
+  "releaseNotesUrl": "https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.4.0",
+  "highlights": [
+    "全新 1200×600 高清欢迎页入场与无缝待机循环动画",
+    "自定义同步范围与 PC → 手机附加目录同步",
+    "Windows 精简版按需环境下载与备份导入原子回滚加固"
+  ],
+  "artifacts": {
+    "android-apk": {
+      "fileName": "ST-Sync-0.4.0-Android-signed.apk",
+      "url": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.4.0/ST-Sync-0.4.0-Android-signed.apk",
+      "size": 213039171,
+      "sha256": "62f659babc1db223a9d0743c26445a1bf516701415898cfe24b882371e041f1a"
+    },
+    "windows-x64-without-env": {
+      "fileName": "ST-Sync-0.4.0-Windows-x64-without-environment.zip",
+      "url": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.4.0/ST-Sync-0.4.0-Windows-x64-without-environment.zip",
+      "size": 59452055,
+      "sha256": "ae0dd04a26a5b17028248163ca5fab7cfd0aba625bd9f12122256f2214f6e01d"
+    },
+    "windows-x64-with-env": {
+      "fileName": "ST-Sync-0.4.0-Windows-x64-with-environment.zip",
+      "url": "https://github.com/Azora-Shiraho/ST-Sync/releases/download/v0.4.0/ST-Sync-0.4.0-Windows-x64-with-environment.zip",
+      "size": 276108023,
+      "sha256": "8c3bb76bef771aed98b819ff98a9136a4aadcc1fdb8b1023d9d11da84cf4bbae"
+    }
+  }
+}
