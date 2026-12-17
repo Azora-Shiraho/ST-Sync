@@ -103,6 +103,10 @@
 | link.material | 可执行角色、会话、设置与插件关联 |
 | plugin.coverage | 可报告插件安装作用域与实际代码 |
 | privilege.helper | 可用特权提供方执行受限操作 |
+| instance.bootstrap.v1 | 支持大批量初始化扩展，合同见[bootstrap-v1](docs/bootstrap-v1.md)；发布开关关闭期间两端不声明 |
+| instance.bootstrap.v2 | 支持完整树初始化扩展，合同见[bootstrap-v2](docs/bootstrap-v2.md)；发布开关关闭期间两端不声明 |
+| sync.paired.apply.v1 | 已配对设备具备完整的双向读写、保存协调与恢复账本，可执行一键同步，见[配对设备一键同步设计](../docs/shared/配对设备一键同步设计.md) |
+| sync.paired.whole.v1 | 支持按 `tavern.instance-portable.v1` 策略分页交换整实例清单并核对双方最终清单 |
 
 ## 8. 状态
 

@@ -129,7 +129,7 @@ public final class JniVerification {
         checkEquals(StsyncBridge.maxPayloadFor(0), 0L, "invalid type payload bound");
 
         final String[] capabilities = StsyncBridge.knownCapabilities();
-        checkEquals(capabilities.length, 15, "known capability count");
+        checkEquals(capabilities.length, 17, "known capability count");
         boolean sorted = true;
         boolean unique = true;
         for (int index = 1; index < capabilities.length; ++index) {
@@ -148,6 +148,8 @@ public final class JniVerification {
         check(capabilitySet.contains("protocol.native"), "protocol.native is known");
         check(capabilitySet.contains("content.deploy"), "content.deploy is known");
         check(capabilitySet.contains("privilege.helper"), "privilege.helper is known");
+        check(capabilitySet.contains("sync.paired.apply.v1"), "sync.paired.apply.v1 is known");
+        check(capabilitySet.contains("sync.paired.whole.v1"), "sync.paired.whole.v1 is known");
 
         final String[] messageTypes = StsyncBridge.messageTypeNames();
         checkEquals(messageTypes.length, 21, "message type name count");
