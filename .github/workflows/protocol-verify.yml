@@ -1,28 +1,24 @@
 name: 公共契约验证
 
+# 只在发布标签与手动触发时运行；日常验证在本地执行 tools/scripts/verify.ps1。
 on:
+  workflow_dispatch:
   push:
-    paths:
-      - 'core/**'
-      - 'protocol/**'
-      - 'tests/**'
-      - 'jni/**'
-      - 'CMakeLists.txt'
-      - 'CMakePresets.json'
-      - '.github/workflows/**'
-  pull_request:
-    paths:
-      - 'core/**'
-      - 'protocol/**'
-      - 'tests/**'
-      - 'jni/**'
-      - 'CMakeLists.txt'
-      - 'CMakePresets.json'
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   protocol-and-core:
     name: 公共核心与协议
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
@@ -56,6 +52,7 @@ jobs:
   jni-boundary:
     name: JNI 边界核对
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: 检出仓库
         uses: actions/checkout@v4
