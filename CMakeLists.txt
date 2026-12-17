@@ -2,8 +2,11 @@ cmake_minimum_required(VERSION 3.24)
 
 # Read single-source version metadata from version.properties at repository root.
 set(_STSYNC_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/version.properties")
+if(NOT EXISTS "${_STSYNC_VERSION_FILE}")
+    message(FATAL_ERROR "version.properties not found at ${_STSYNC_VERSION_FILE}; it is the single version source.")
+endif()
 set(STSYNC_VERSION_MAJOR 0)
-set(STSYNC_VERSION_MINOR 2)
+set(STSYNC_VERSION_MINOR 0)
 set(STSYNC_VERSION_PATCH 0)
 set(STSYNC_VERSION_CHANNEL "dev")
 set(STSYNC_VERSION_DATE "")

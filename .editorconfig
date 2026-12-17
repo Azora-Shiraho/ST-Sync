@@ -1,0 +1,24 @@
+# Shared editor baseline so every agent and editor produces the same whitespace.
+# Line endings follow .gitattributes; this file only covers encoding and indentation.
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{yml,yaml,json}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+# Patches and generated or third-party material keep their exact bytes.
+[{*.patch,*.diff,docs/release/third-party/**,integrations/sillytavern/android-1.19.1/**,integrations/sillytavern/tests/vendor/**,tests/fixtures/**}]
+charset = unset
+indent_style = unset
+indent_size = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
