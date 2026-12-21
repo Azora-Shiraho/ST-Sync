@@ -23,6 +23,17 @@ import java.util.UUID
 import java.util.zip.ZipInputStream
 import kotlin.coroutines.coroutineContext
 
+internal fun npmCiArguments(cachePath: String, cpu: String, registry: String, noBinLinks: Boolean): List<String> =
+    buildList {
+        addAll(listOf(
+            "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund",
+            "--cache=$cachePath",
+            "--os=android", "--cpu=$cpu", "--registry=$registry",
+            "--replace-registry-host=always", "--prefer-online", "--fetch-retries=5",
+        ))
+        if (noBinLinks) add("--no-bin-links")
+    }
+
 data class SetupTask(
     val id: String,
     val source: String,
@@ -1331,12 +1342,9 @@ class AndroidSetupManager(private val context: Context) {
             require(cli);
         """.trimIndent())
         val resolvedRegistry = registry.ifBlank { "https://registry.npmjs.org" }
-        File(setupRoot, "npm-args.json").writeText(JSONArray(listOf(
-            "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund",
-            "--cache=${npmCache.absolutePath}",
-            "--os=android", "--cpu=$cpu", "--registry=$resolvedRegistry",
-            "--replace-registry-host=always",
-        ) + if (noBinLinks) listOf("--no-bin-links") else emptyList<String>()).toString())
+        File(setupRoot, "npm-args.json").writeText(
+            JSONArray(npmCiArguments(npmCache.absolutePath, cpu, resolvedRegistry, noBinLinks)).toString(),
+        )
         val npmStart = System.currentTimeMillis()
         AppLogStore.record(context, "setup:$id", AppLogLevel.INFO, "[dependencies] 启动 npm ci：cpu=$cpu noBinLinks=$noBinLinks registry=$resolvedRegistry")
         val registryHost = runCatching { java.net.URI(resolvedRegistry).host }.getOrNull().orEmpty().ifBlank { resolvedRegistry }
