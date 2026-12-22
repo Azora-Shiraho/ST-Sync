@@ -725,8 +725,13 @@ STSYNC_TEST(layout_default_exclusions_match_documented_scope) {
     STSYNC_CHECK(core::is_excluded("_sync-report/last.json", rules));
     STSYNC_CHECK(core::is_excluded("SillyTavern/data/default-user/backups/a.json", rules));
     STSYNC_CHECK(core::is_excluded("SillyTavern/data/default-user/vectors/idx.bin", rules));
+    STSYNC_CHECK(core::is_excluded("default-user/vectors/idx.bin", rules));
     STSYNC_CHECK(core::is_excluded("SillyTavern/data/default-user/thumbnails/bg.jpg", rules));
     STSYNC_CHECK(core::is_excluded("SillyTavern/data/_storage/tmp", rules));
+    STSYNC_CHECK(!core::is_excluded("src/vectors/nomicai-vectors.js", rules));
+    STSYNC_CHECK(!core::is_excluded("SillyTavern/src/vectors/nomicai-vectors.js", rules));
+    STSYNC_CHECK(!core::is_excluded("public/scripts/extensions/vectors/index.js", rules));
+    STSYNC_CHECK(!core::is_excluded("SillyTavern/public/scripts/extensions/vectors/index.js", rules));
     STSYNC_CHECK(!core::is_excluded("SillyTavern/data/default-user/secrets.json", rules));
     STSYNC_CHECK(!core::is_excluded("SillyTavern/data/default-user/extensions/ext/index.js", rules));
     STSYNC_CHECK(!core::is_excluded("SillyTavern/data/default-user/themes/custom.json", rules));

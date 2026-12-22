@@ -425,6 +425,16 @@ fun EmbeddedSettingsPage(
                         if (!operations.busy && ((target == "starting" && current in setOf("ready", "waiting_recovery")) ||
                             (target == "stopping" && current == "stopped") ||
                             (target != null && SystemClock.elapsedRealtime() - pendingTransitionSince > 22_000L))) {
+                            if (target == "starting" && current == "waiting_recovery") {
+                                val reason = withContext(Dispatchers.IO) { readEmbeddedStartFailureSummary(context) }
+                                operations.notice = if (reason.isNotBlank()) {
+                                    "酒馆启动失败：$reason（可在设置 › 运行记录查看完整日志）"
+                                } else {
+                                    "酒馆启动失败，进程已异常退出。请前往设置 › 运行记录查看详细日志。"
+                                }
+                            } else if (target == "starting" && current == "ready") {
+                                operations.notice = ""
+                            }
                             pendingTransition = null
                         }
                     }
@@ -717,6 +727,7 @@ fun EmbeddedSettingsPage(
                         if (isRunning) {
                             activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:${instance?.port ?: 18884}/")))
                         } else {
+                            operations.notice = ""
                             pendingTransition = "starting"
                             pendingTransitionSince = SystemClock.elapsedRealtime()
                             operations.busy = true
@@ -760,6 +771,14 @@ fun EmbeddedSettingsPage(
                 )
                 if (instance?.accessUri?.isNotBlank() == true && sourceReadPermissionValid != true) {
                     SetupNotice("来源授权已失效", "请重新选择来源文件夹。", warning = true)
+                }
+                if (!isTransitioning && instance?.state == "waiting_recovery") {
+                    val failureText = displayNotice.ifBlank {
+                        "上次启动未能完成，进程已异常退出。请前往设置 › 运行记录查看详细日志。"
+                    }
+                    SetupNotice("酒馆启动失败", failureText, warning = true)
+                } else if (displayNotice.isNotBlank()) {
+                    SetupNotice("提示", displayNotice, warning = true)
                 }
             }
             if (setupFlow.taskId.isNotEmpty()) {
@@ -1044,3 +1063,19 @@ private fun StartupRecoveryNotice(operations: TavernOperationModel, onRetry: () 
             modifier = Modifier.fillMaxWidth())
     }
 }
+
+private fun readEmbeddedStartFailureSummary(context: android.content.Context): String = runCatching {
+    val logFile = java.io.File(context.filesDir, "embedded/runtime.log")
+    if (!logFile.isFile) return@runCatching ""
+    val lines = logFile.readLines(Charsets.UTF_8)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .takeLast(30)
+    val errorLine = lines.lastOrNull { line ->
+        line.contains("Error", ignoreCase = true) ||
+            line.contains("ERR_", ignoreCase = false) ||
+            line.contains("Cannot find", ignoreCase = true) ||
+            line.contains("EADDRINUSE", ignoreCase = false)
+    } ?: lines.lastOrNull().orEmpty()
+    if (errorLine.length > 220) errorLine.take(220) + "…" else errorLine
+}.getOrDefault("")
