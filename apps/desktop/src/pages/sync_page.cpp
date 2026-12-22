@@ -363,6 +363,7 @@ SyncPage::SyncPage(QWidget* parent) : Page(parent) {
     m_legacyButton = new Button(QStringLiteral("打开接收窗口"), this);
     m_legacyButton->setObjectName(QStringLiteral("legacyReceiveEntry"));
     m_legacyButton->setVariant(Button::Variant::kSecondary);
+    m_legacyButton->hide();
     connect(m_legacyButton, &QAbstractButton::clicked, this, [this] {
         if (m_controller && m_controller->busy()) return;
         LegacyReceiveDialog dialog(QString::fromStdString(m_profile.data_space_root),

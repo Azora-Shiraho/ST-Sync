@@ -774,7 +774,7 @@ void MainWindow::applyProfileToPages() {
 }
 
 QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executable, quint16 port, bool managed) {
-    if (m_runner->busy() || m_runner->maintenance())
+    if (m_runner->lifecycle_busy() || m_runner->maintenance())
         return QStringLiteral("实例操作或维护进行中，请完成后再更换配置。");
     if(m_runner->status().process_live)
         return managed ? QStringLiteral("请先自行保存并停止当前实例；不会为切换模式自动停止服务。") : QString();
@@ -812,6 +812,27 @@ QString MainWindow::prepareRunnerForActiveInstance(const QString& node_executabl
             {"STSYNC_OFFLINE_CONTROL_ORIGIN","http://127.0.0.1:"+std::to_string(prepared.spec.port)},
             {"NODE_OPTIONS",""},{"NODE_PATH",""}};
 #endif
+    }
+    if (m_runner->busy()) {
+        // A read-only background refresh is running. If the active launch spec is
+        // unchanged, let request_start() queue immediately behind the refresh.
+        const auto current = m_runner->spec();
+        const bool sameSpec = current.has_value() &&
+            current->instance_id == prepared.spec.instance_id &&
+            current->instance_directory == prepared.spec.instance_directory &&
+            current->executable == prepared.spec.executable &&
+            current->arguments == prepared.spec.arguments &&
+            current->environment == prepared.spec.environment &&
+            current->port == prepared.spec.port &&
+            current->entry_relative_path == prepared.spec.entry_relative_path &&
+            current->data_directory == prepared.spec.data_directory &&
+            current->log_file == prepared.spec.log_file &&
+            current->private_windows_channel == prepared.spec.private_windows_channel &&
+            current->candidate_profile_id == prepared.spec.candidate_profile_id;
+        if (!sameSpec) {
+            return QStringLiteral("正在刷新酒馆状态，请稍候再试。");
+        }
+        return prepared.warning;
     }
     m_runner->set_spec(prepared.spec, true);
     return prepared.warning;

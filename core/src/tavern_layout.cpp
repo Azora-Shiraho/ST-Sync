@@ -410,6 +410,22 @@ std::vector<ExclusionRule> default_exclusion_rules() {
 
 namespace {
 
+bool is_tavern_user_cache_pattern(std::string_view pattern) {
+    return pattern == "backups" || pattern == "vectors" || pattern == "thumbnails" || pattern == "_storage";
+}
+
+bool is_under_program_source_tree(const std::vector<std::string>& components, std::size_t match_index) {
+    for (std::size_t i = 0; i < match_index; ++i) {
+        if (components[i] == "data") {
+            return false;
+        }
+        if (components[i] == "src" || components[i] == "public") {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool matches_rule(std::string_view path, const ExclusionRule& rule) {
     if (rule.pattern.empty()) {
         return false;
@@ -434,8 +450,20 @@ bool matches_rule(std::string_view path, const ExclusionRule& rule) {
         return true;
     }
     // A management directory nested anywhere inside the range is excluded with
-    // its contents.
-    return std::find(components.begin(), components.end(), rule.pattern) != components.end();
+    // its contents, except SillyTavern program source/asset trees (src/, public/)
+    // where directories like src/vectors or public/scripts/extensions/vectors
+    // are application code rather than rebuildable user caches.
+    const bool user_cache_rule =
+        rule.reason == ExclusionReason::kRebuildableCache && is_tavern_user_cache_pattern(rule.pattern);
+    for (std::size_t i = 0; i < components.size(); ++i) {
+        if (components[i] == rule.pattern) {
+            if (user_cache_rule && is_under_program_source_tree(components, i)) {
+                continue;
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace
