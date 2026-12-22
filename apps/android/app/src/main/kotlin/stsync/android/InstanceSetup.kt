@@ -23,6 +23,104 @@ import java.util.UUID
 import java.util.zip.ZipInputStream
 import kotlin.coroutines.coroutineContext
 
+internal data class NpmProxyConfig(
+    val httpProxy: String = "",
+    val httpsProxy: String = "",
+    val noProxy: String = "",
+)
+
+internal fun resolveNpmRegistry(taskRegistry: String, preferredRegistry: String): String =
+    taskRegistry.trim().ifBlank { preferredRegistry.trim() }.ifBlank { "https://registry.npmjs.org" }
+
+internal fun buildProxyConfigFromHostPort(
+    host: String?,
+    port: Int,
+    exclusionList: Array<String>? = null,
+): NpmProxyConfig {
+    val cleanHost = host?.trim().orEmpty()
+    if (cleanHost.isBlank() || port !in 1..65535) return NpmProxyConfig()
+    val formattedHost = if (cleanHost.contains(':') && !cleanHost.startsWith('[')) "[$cleanHost]" else cleanHost
+    val proxyUrl = "http://$formattedHost:$port"
+    val noProxy = exclusionList.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(",")
+    return NpmProxyConfig(httpProxy = proxyUrl, httpsProxy = proxyUrl, noProxy = noProxy)
+}
+
+internal fun npmCiArguments(cachePath: String, cpu: String, registry: String, noBinLinks: Boolean): List<String> =
+    buildList {
+        addAll(listOf(
+            "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund",
+            "--no-update-notifier", "--prefer-offline",
+            "--cache=$cachePath",
+            "--os=android", "--cpu=$cpu", "--registry=$registry",
+            "--replace-registry-host=always",
+            "--fetch-retries=5",
+            "--fetch-retry-mintimeout=2000",
+            "--fetch-retry-maxtimeout=15000",
+            "--fetch-timeout=30000",
+            "--maxsockets=8",
+        ))
+        if (noBinLinks) add("--no-bin-links")
+    }
+
+private fun jsStringLiteral(value: String): String = buildString(value.length + 2) {
+    append('"')
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            '\u2028' -> append("\\u2028")
+            '\u2029' -> append("\\u2029")
+            else -> append(ch)
+        }
+    }
+    append('"')
+}
+
+internal fun buildNpmRunnerScript(
+    npmHomePath: String,
+    npmTmpPath: String,
+    npmCachePath: String,
+    npmCliPath: String,
+    npmArgsPath: String,
+    proxy: NpmProxyConfig = NpmProxyConfig(),
+): String = buildString {
+    appendLine("const fs=require('node:fs'),path=require('node:path'),dns=require('node:dns'),net=require('node:net');")
+    appendLine("try{dns.setDefaultResultOrder('ipv4first');}catch(_){}")
+    appendLine("try{if(typeof net.setDefaultAutoSelectFamilyAttemptTimeout==='function')net.setDefaultAutoSelectFamilyAttemptTimeout(1000);}catch(_){}")
+    appendLine("process.env.HOME=${jsStringLiteral(npmHomePath)};")
+    appendLine("process.env.TMPDIR=${jsStringLiteral(npmTmpPath)};")
+    appendLine("process.env.XDG_CACHE_HOME=${jsStringLiteral(npmCachePath)};")
+    appendLine("process.env.XDG_CONFIG_HOME=${jsStringLiteral(npmHomePath)};")
+    appendLine("process.env.npm_config_cache=${jsStringLiteral(npmCachePath)};")
+    if (proxy.httpProxy.isNotBlank()) {
+        appendLine("process.env.HTTP_PROXY=${jsStringLiteral(proxy.httpProxy)};")
+        appendLine("process.env.http_proxy=${jsStringLiteral(proxy.httpProxy)};")
+    }
+    if (proxy.httpsProxy.isNotBlank()) {
+        appendLine("process.env.HTTPS_PROXY=${jsStringLiteral(proxy.httpsProxy)};")
+        appendLine("process.env.https_proxy=${jsStringLiteral(proxy.httpsProxy)};")
+    }
+    if (proxy.noProxy.isNotBlank()) {
+        appendLine("process.env.NO_PROXY=${jsStringLiteral(proxy.noProxy)};")
+        appendLine("process.env.no_proxy=${jsStringLiteral(proxy.noProxy)};")
+    }
+    appendLine("const cli=path.join(${jsStringLiteral(npmCliPath)});")
+    appendLine("const args=JSON.parse(fs.readFileSync(path.join(${jsStringLiteral(npmArgsPath)}),'utf8'));")
+    appendLine("process.argv=['node',cli,...args];")
+    appendLine("process.exit=(code)=>{process.exitCode=Number.isInteger(code)?code:0};")
+    append("require(cli);")
+}
+
+internal fun formatNpmTimeoutHint(resolvedRegistry: String): String =
+    if (resolvedRegistry.contains("npmmirror.com", ignoreCase = true)) {
+        "下载依赖超时（ETIMEDOUT），无法顺畅访问 $resolvedRegistry，建议检查网络/代理或在设置中切换其他 npm 镜像源（如 https://mirrors.cloud.tencent.com/npm/ 或官方源）后重试。"
+    } else {
+        "下载依赖超时（ETIMEDOUT），无法顺畅访问 $resolvedRegistry，建议检查网络/代理或在设置中切换 npm 镜像源（如 https://registry.npmmirror.com ）后重试。"
+    }
+
 data class SetupTask(
     val id: String,
     val source: String,
@@ -206,6 +304,7 @@ class AndroidSetupManager(private val context: Context) {
 
     fun createSafImport(treeUri: Uri, relativePath: String) = create(
         source = "folder", operation = "install", sourceUri = treeUri.toString(), sourcePath = relativePath,
+        npmRegistry = AppPreferences(context).npmRegistry,
     )
 
     fun needsSourceSwitchRecovery(): Boolean = hasPendingSourceSwitch(root)
@@ -215,6 +314,7 @@ class AndroidSetupManager(private val context: Context) {
     fun createComputerImport(group: ComputerSourceGroup, rootPath: String) = create(
         source = "computer", operation = "install", sourcePath = rootPath,
         peerId = group.peerId, mappingId = group.mappingId, rootId = group.rootId,
+        npmRegistry = AppPreferences(context).npmRegistry,
     )
 
     suspend fun createBootstrapImport(jobId: String, replaceExistingConfirmed: Boolean = false, keepRecoveryPoint: Boolean = true): SetupTask = withContext(Dispatchers.IO) {
@@ -224,6 +324,7 @@ class AndroidSetupManager(private val context: Context) {
         store.create(SetupTask(id = UUID.randomUUID().toString(), source = BOOTSTRAP_SOURCE,
             operation = "install", state = "queued", stage = "queued", detail = "等待导入已完整核验的初始化作业",
             peerId = descriptor.peerId, mappingId = descriptor.mappingId, rootId = descriptor.rootId,
+            npmRegistry = AppPreferences(context).npmRegistry,
             bootstrapJobId = jobId, bootstrapTargetToken = bootstrapTargetToken(), keepRecoveryPoint = keepRecoveryPoint))
     }
 
@@ -645,7 +746,7 @@ class AndroidSetupManager(private val context: Context) {
                     val version = manifest.tavernVersion.ifBlank { readVersion(sourceDir) }
                     if (!hasDependencyTree(sourceDir) && File(sourceDir, "package-lock.json").isFile) {
                         onProgress("正在为手机准备酒馆依赖…")
-                        prepareNpm(id, sourceDir, "", noBinLinks = false)
+                        prepareNpm(id, sourceDir, AppPreferences(context).npmRegistry, noBinLinks = false)
                     }
                     onProgress("正在导入用户资料…")
                     val dataRoot = importDataIfPresent(id, sourceDir)
@@ -1315,30 +1416,30 @@ class AndroidSetupManager(private val context: Context) {
         }.onFailure { err ->
             AppLogStore.record(context, "setup:$id", AppLogLevel.WARNING, "[dependencies] 清理 npm 缓存失败: ${err.message}")
         }
+        val proxyConfig = detectSystemNpmProxy()
         val wrapper = File(setupRoot, "npm-runner.cjs")
-        wrapper.writeText("""
-            const fs=require('node:fs'),path=require('node:path');
-            process.env.HOME=${JSONObject.quote(npmHome.absolutePath)};
-            process.env.TMPDIR=${JSONObject.quote(npmTmp.absolutePath)};
-            process.env.XDG_CACHE_HOME=${JSONObject.quote(npmCache.absolutePath)};
-            process.env.XDG_CONFIG_HOME=${JSONObject.quote(npmHome.absolutePath)};
-            process.env.npm_config_cache=${JSONObject.quote(npmCache.absolutePath)};
-            process.env.npm_config_tmp=${JSONObject.quote(npmTmp.absolutePath)};
-            const cli=path.join(${JSONObject.quote("$npmRoot/bin/npm-cli.js")});
-            const args=JSON.parse(fs.readFileSync(path.join(${JSONObject.quote("$setupRoot/npm-args.json")}),'utf8'));
-            process.argv=['node',cli,...args];
-            process.exit=(code)=>{process.exitCode=Number.isInteger(code)?code:0};
-            require(cli);
-        """.trimIndent())
-        val resolvedRegistry = registry.ifBlank { "https://registry.npmjs.org" }
-        File(setupRoot, "npm-args.json").writeText(JSONArray(listOf(
-            "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund",
-            "--cache=${npmCache.absolutePath}",
-            "--os=android", "--cpu=$cpu", "--registry=$resolvedRegistry",
-            "--replace-registry-host=always",
-        ) + if (noBinLinks) listOf("--no-bin-links") else emptyList<String>()).toString())
+        wrapper.writeText(
+            buildNpmRunnerScript(
+                npmHomePath = npmHome.absolutePath,
+                npmTmpPath = npmTmp.absolutePath,
+                npmCachePath = npmCache.absolutePath,
+                npmCliPath = "$npmRoot/bin/npm-cli.js",
+                npmArgsPath = "$setupRoot/npm-args.json",
+                proxy = proxyConfig,
+            ),
+        )
+        val resolvedRegistry = resolveNpmRegistry(registry, AppPreferences(context).npmRegistry)
+        File(setupRoot, "npm-args.json").writeText(
+            JSONArray(npmCiArguments(npmCache.absolutePath, cpu, resolvedRegistry, noBinLinks)).toString(),
+        )
         val npmStart = System.currentTimeMillis()
-        AppLogStore.record(context, "setup:$id", AppLogLevel.INFO, "[dependencies] 启动 npm ci：cpu=$cpu noBinLinks=$noBinLinks registry=$resolvedRegistry")
+        val proxySummary = proxyConfig.httpsProxy.ifBlank { proxyConfig.httpProxy }.ifBlank { "direct" }
+        AppLogStore.record(
+            context,
+            "setup:$id",
+            AppLogLevel.INFO,
+            "[dependencies] 启动 npm ci：cpu=$cpu noBinLinks=$noBinLinks registry=$resolvedRegistry proxy=$proxySummary",
+        )
         val registryHost = runCatching { java.net.URI(resolvedRegistry).host }.getOrNull().orEmpty().ifBlank { resolvedRegistry }
         val nodeModulesDir = File(source, "node_modules")
         val progressMonitor = kotlinx.coroutines.CoroutineScope(coroutineContext).launch(Dispatchers.IO) {
@@ -1392,7 +1493,7 @@ class AndroidSetupManager(private val context: Context) {
             }
             val joined = errorLines.joinToString("\n")
             when {
-                joined.contains("ETIMEDOUT") -> "下载依赖超时（ETIMEDOUT），无法顺畅访问 $resolvedRegistry，建议检查网络或在设置中切换 npm 镜像源（如 https://registry.npmmirror.com ）后重试。"
+                joined.contains("ETIMEDOUT") -> formatNpmTimeoutHint(resolvedRegistry)
                 joined.contains("ENOTFOUND") || joined.contains("EAI_AGAIN") -> "无法解析 npm 源域名（$resolvedRegistry），请检查网络连接或 DNS 后重试。"
                 joined.contains("ECONNREFUSED") || joined.contains("ECONNRESET") -> "连接 npm 源被中断（$resolvedRegistry），请检查网络/代理或切换镜像源后重试。"
                 joined.contains("ENOSPC") -> "手机存储空间不足（ENOSPC），无法完成依赖安装。"
@@ -1409,6 +1510,29 @@ class AndroidSetupManager(private val context: Context) {
         if (store.get(id)?.cancelRequested == true) throw CancellationException("依赖准备已取消")
         require(outcome == 0 && treeOk) { npmFailureSummary }
         File(source, ".stsync-dependencies-ready").writeText(sha256(File(source, "package-lock.json")))
+    }
+
+    private fun detectSystemNpmProxy(): NpmProxyConfig {
+        runCatching {
+            val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+            val proxyInfo = cm?.defaultProxy
+            val pacEmpty = proxyInfo?.pacFileUrl == null || proxyInfo.pacFileUrl == Uri.EMPTY
+            if (proxyInfo != null && pacEmpty && !proxyInfo.host.isNullOrBlank() && proxyInfo.port > 0) {
+                return buildProxyConfigFromHostPort(proxyInfo.host, proxyInfo.port, proxyInfo.exclusionList)
+            }
+        }
+        val httpsHost = System.getProperty("https.proxyHost")?.trim().orEmpty()
+        val httpsPort = System.getProperty("https.proxyPort")?.trim()?.toIntOrNull() ?: -1
+        val httpHost = System.getProperty("http.proxyHost")?.trim().orEmpty()
+        val httpPort = System.getProperty("http.proxyPort")?.trim()?.toIntOrNull() ?: -1
+        val noProxy = System.getProperty("http.nonProxyHosts")?.trim().orEmpty().replace('|', ',')
+        val resolvedHttp = buildProxyConfigFromHostPort(httpHost, httpPort).httpProxy
+        val resolvedHttps = buildProxyConfigFromHostPort(httpsHost, httpsPort).httpsProxy.ifBlank { resolvedHttp }
+        return NpmProxyConfig(
+            httpProxy = resolvedHttp.ifBlank { resolvedHttps },
+            httpsProxy = resolvedHttps,
+            noProxy = noProxy,
+        )
     }
 
     private suspend fun stopRuntime(id: String) {
