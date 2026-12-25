@@ -2,8 +2,8 @@
 
 当前版本发布入口见 [GitHub Releases](https://github.com/Azora-Shiraho/ST-Sync/releases)：
 
-- 最新正式版：[ST-Sync 0.4.1](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.4.1)（提供 Windows 便携含环境版 / 精简版与 Android 双 ABI 签名 APK）
-- 历史正式版：[ST-Sync 0.4.0](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.4.0)、[ST-Sync 0.1.1](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.1.1)
+- 最新正式版：[ST-Sync 0.4.2](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.4.2)（提供 Windows 便携含环境版 / 精简版与 Android 双 ABI 签名 APK）
+- 历史正式版：[ST-Sync 0.4.1](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.4.1)、[ST-Sync 0.4.0](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.4.0)、[ST-Sync 0.1.1](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.1.1)
 - 历史预发行版：[ST-Sync 0.4.0-beta.20261210](https://github.com/Azora-Shiraho/ST-Sync/releases/tag/v0.4.0-beta.20261210)
 
 | 阅读目的 | 入口 | 读者 |
